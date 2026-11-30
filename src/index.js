@@ -239,8 +239,10 @@ function seedVolume(def) {
   return Math.round(rand(1_000_000, 20_000_000));
 }
 
+// A day is 43,200 two-second ticks; ~$1k–$12k a tick keeps a coin's daily
+// turnover in the same $50M–$500M band it was seeded with.
 function tickVolume(q) {
-  if (q.assetClass === "crypto") return roundQty(q, rand(2e4, 4e6) / q.price);
+  if (q.assetClass === "crypto") return roundQty(q, rand(1e3, 1.2e4) / q.price);
   return Math.round(rand(1_000, 200_000));
 }
 
