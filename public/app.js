@@ -472,7 +472,8 @@ function ticketSides(s) {
 function maxQty(s) {
   if (!portfolio) return 0;
   if (isFuture(s)) return Math.floor(portfolio.cash / s.marginPerContract);
-  if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.shares || 0;
+  // Units already promised to resting sell orders aren't sellable again.
+  if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.available || 0;
   return floorToStep(s, portfolio.cash / (s.ask || s.price));
 }
 
