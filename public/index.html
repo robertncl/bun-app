@@ -102,6 +102,15 @@
       <p class="bt-card-note" data-i18n="positions.futuresNote">Futures are cash-settled. Leverage is 1 ÷ margin rate; only margin leaves your cash.</p>
     </section>
 
+    <section id="perps" class="mn-card bt-card bt-table-card" aria-labelledby="perps-h">
+      <div class="bt-card-head bt-table-card__head">
+        <h2 id="perps-h" class="bt-card-title" data-i18n="perp.title">Perpetual positions</h2>
+        <span class="bt-card-meta" id="perps-meta"></span>
+      </div>
+      <div id="perps-body"></div>
+      <p class="bt-card-note" data-i18n="perp.note">Perpetuals never expire. Funding is exchanged every hour between longs and shorts, and a position whose mark reaches its liquidation price is closed and loses its margin.</p>
+    </section>
+
     <section id="open-orders" class="mn-card bt-card bt-table-card" aria-labelledby="open-h">
       <div class="bt-card-head bt-table-card__head">
         <h2 id="open-h" class="bt-card-title" data-i18n="open.title">Open orders</h2>
