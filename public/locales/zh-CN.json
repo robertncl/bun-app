@@ -184,5 +184,10 @@
   "error.no_position": "没有可平仓的持仓。",
   "error.unsupported_media_type": "请求必须以 JSON 格式发送。",
   "error.cross_site": "不允许跨站请求。",
-  "error.invalid_json": "请求内容不是有效的 JSON。"
+  "error.invalid_json": "请求内容不是有效的 JSON。",
+
+  "error.invalid_step": "数量必须是 {step} 的正整数倍。",
+  "ticket.lotSize": "支持小数，最小单位 {step} {symbol}。",
+  "ticket.pctBuy": "使用可用现金的 {pct}",
+  "ticket.pctSell": "卖出您持有的 {symbol} 的 {pct}"
 }

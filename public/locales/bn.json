@@ -184,5 +184,10 @@
   "error.no_position": "বন্ধ করার মতো কোনো খোলা পজিশন নেই।",
   "error.unsupported_media_type": "অনুরোধটি JSON হিসেবে পাঠাতে হবে।",
   "error.cross_site": "ক্রস-সাইট অনুরোধের অনুমতি নেই।",
-  "error.invalid_json": "অনুরোধের বডি বৈধ JSON নয়।"
+  "error.invalid_json": "অনুরোধের বডি বৈধ JSON নয়।",
+
+  "error.invalid_step": "পরিমাণ অবশ্যই {step}-এর ধনাত্মক গুণিতক হতে হবে।",
+  "ticket.lotSize": "ভগ্নাংশ চলবে, {step} {symbol} ধাপে।",
+  "ticket.pctBuy": "উপলব্ধ নগদের {pct} ব্যবহার করুন",
+  "ticket.pctSell": "আপনার {symbol}-এর {pct} বিক্রি করুন"
 }

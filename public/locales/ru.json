@@ -184,5 +184,10 @@
   "error.no_position": "Нет открытой позиции для закрытия.",
   "error.unsupported_media_type": "Запрос должен быть отправлен в формате JSON.",
   "error.cross_site": "Межсайтовые запросы запрещены.",
-  "error.invalid_json": "Тело запроса не является корректным JSON."
+  "error.invalid_json": "Тело запроса не является корректным JSON.",
+
+  "error.invalid_step": "Количество должно быть положительным и кратным {step}.",
+  "ticket.lotSize": "Можно дробное количество, с шагом {step} {symbol}.",
+  "ticket.pctBuy": "Использовать {pct} доступных средств",
+  "ticket.pctSell": "Продать {pct} ваших {symbol}"
 }

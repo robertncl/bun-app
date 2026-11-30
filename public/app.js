@@ -36,6 +36,18 @@ let ticketKey = "";        // symbol|side|locale|currency the ticket markup was 
 const plClass = (n) => (n < 0 ? " down" : n > 0 ? " up" : "");
 const isFuture = (s) => s && s.kind === "future";
 const isPoints = (s) => isFuture(s) && s.unit === "index";
+// Coins trade in fractions: `step` is the lot size (0.00001 BTC). Shares,
+// commodities and futures have step 1.
+const isFractional = (s) => !!s && s.step < 1;
+function stepDecimals(s) {
+  const st = String((s && s.step) || 1);
+  return st.includes("e-") ? Number(st.split("e-")[1]) : (st.split(".")[1] || "").length;
+}
+const floorToStep = (s, n) => {
+  const f = 10 ** stepDecimals(s);
+  return Math.floor(n * f + 1e-9) / f;
+};
+const qtyText = (s, n) => fmt.qty(n, stepDecimals(s));
 // Everything interpolated into innerHTML is escaped, server data included:
 // symbols and currency codes come from fixed tables today, but the templates
 // shouldn't depend on that staying true.
@@ -46,8 +58,9 @@ const $ = (id) => document.getElementById(id);
 // display currency. `withSymbol` adds the currency symbol (headers, toasts).
 function quote(s, v, { signed = false, withSymbol = false } = {}) {
   if (isPoints(s)) return fmt.points(v, { signed });
-  if (withSymbol) return fmt.price(v);
-  return fmt.amount(v, { signed });
+  const decimals = (s && s.priceDecimals) || 2;
+  if (withSymbol) return fmt.price(v, { decimals });
+  return fmt.amount(v, { signed, decimals });
 }
 
 function sectorLabel(s) {
@@ -70,7 +83,7 @@ const lev = (n) => fmt.int(n) + "×";
 function errorText(data, fallbackKey) {
   if (data && data.code) {
     const key = "error." + data.code;
-    const msg = t(key);
+    const msg = t(key, typeof data.step === "number" ? { step: fmt.qty(data.step, 8) } : {});
     if (msg !== key) return msg;
   }
   return (data && data.error) || t(fallbackKey);
@@ -302,7 +315,7 @@ function maxQty(s) {
   if (!portfolio) return 0;
   if (isFuture(s)) return Math.floor(portfolio.cash / s.marginPerContract);
   if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.shares || 0;
-  return Math.floor(portfolio.cash / s.price);
+  return floorToStep(s, portfolio.cash / s.price);
 }
 
 const ticketId = () => [selected, side, i18n.locale, i18n.currency].join("|");
@@ -314,8 +327,10 @@ function buildTicket() {
 
   const [a, b] = ticketSides(s);
   const fut = isFuture(s);
+  const frac = isFractional(s);
   const quick = fut ? [1, 2, 5] : [1, 10, 50];
-  const sizeHelp = !fut ? t("ticket.wholeUnits")
+  const sizeHelp = frac ? t("ticket.lotSize", { step: qtyText(s, s.step), symbol: s.symbol })
+    : !fut ? t("ticket.wholeUnits")
     : isPoints(s) ? t("ticket.contractSizeIndex", { size: s.multiplier })
     : t("ticket.contractSize", { size: s.multiplier, unit: unitLabel(s.unit) });
   const settles = i18n.currency === BASE_CURRENCY ? "" :
@@ -335,11 +350,17 @@ function buildTicket() {
     </div>
     <div class="mn-field">
       <label class="mn-label" for="qty">${th(fut ? "ticket.contracts" : "ticket.quantity")}</label>
-      <input id="qty" class="mn-input" type="number" min="1" step="1" value="${qty}" inputmode="numeric" />
+      <input id="qty" class="mn-input" type="number" min="${s.step}" step="${s.step}" value="${qty}" inputmode="${frac ? "decimal" : "numeric"}" />
       <span class="mn-help">${esc(sizeHelp)}</span>
     </div>
     <div class="bt-quick">
-      ${quick.map((n) => `<button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-qty="${n}">${fmt.int(n)}</button>`).join("")}
+      ${frac
+        // Coins: size the order as a share of buying power (or of the holding
+        // when selling), like the 25/50/75/Max row on crypto exchanges.
+        ? [25, 50, 75].map((p) => `<button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-pct="${p}" aria-label="${
+            th(side === "sell" ? "ticket.pctSell" : "ticket.pctBuy", { pct: fmt.pct(p, { digits: 0, signed: false }), symbol: s.symbol })
+          }">${fmt.pct(p, { digits: 0, signed: false })}</button>`).join("")
+        : quick.map((n) => `<button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-qty="${n}">${fmt.int(n)}</button>`).join("")}
       <button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-qty="max">${th("ticket.max")}</button>
     </div>
     <dl class="bt-estimate" id="ticket-est"></dl>
@@ -352,15 +373,17 @@ function buildTicket() {
 
   card.querySelectorAll("[data-side]").forEach((btn) =>
     btn.addEventListener("click", () => { side = btn.dataset.side; renderTicket(); }));
-  card.querySelectorAll("[data-qty]").forEach((btn) =>
+  card.querySelectorAll("[data-qty], [data-pct]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const cur = stocks[selected];
-      qty = btn.dataset.qty === "max" ? maxQty(cur) : Number(btn.dataset.qty);
+      qty = btn.dataset.pct ? floorToStep(cur, (maxQty(cur) * Number(btn.dataset.pct)) / 100)
+        : btn.dataset.qty === "max" ? maxQty(cur) : Number(btn.dataset.qty);
       $("qty").value = qty;
       updateTicket();
     }));
   $("qty").addEventListener("input", (e) => {
-    qty = Math.max(0, parseInt(e.target.value, 10) || 0);
+    const n = frac ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
+    qty = Math.max(0, n || 0);
     updateTicket();
   });
   $("place-order").addEventListener("click", submitOrder);
@@ -443,7 +466,7 @@ function renderHolding() {
     </dl>`;
   } else {
     body = `<dl class="bt-holding__grid">
-      ${item("ticket.quantity", fmt.int(held.shares), " bt-holding__big")}
+      ${item("ticket.quantity", qtyText(s, held.shares), " bt-holding__big")}
       ${item("holding.value", fmt.money(held.marketValue), " bt-holding__big")}
       ${item("holding.avgCost", quote(s, held.avgCost, { withSymbol: true }))}
       ${item("holding.unrealized", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL))}
@@ -564,7 +587,7 @@ function renderPortfolio() {
       holdings.map((h) => {
         const inst = stocks[h.symbol] || { kind: "spot" };
         return `<tr>${instrumentCell(h.symbol, h.name)}
-          <td class="mn-table__num">${fmt.int(h.shares)}</td>
+          <td class="mn-table__num">${qtyText(inst, h.shares)}</td>
           <td class="mn-table__num">${quote(inst, h.avgCost)}</td>
           <td class="mn-table__num">${quote(inst, h.price)}</td>
           <td class="mn-table__num bt-pl">${fmt.money(h.marketValue)}</td>
@@ -610,7 +633,7 @@ function orderRow(o) {
   return `<tr>
     <td class="bt-time">${fmt.time(o.timestamp)}</td>
     <td><strong>${esc(label)}</strong> <span class="mono">${esc(o.symbol)}</span></td>
-    <td class="mn-table__num">${fmt.int(q)}</td>
+    <td class="mn-table__num">${qtyText(stocks[o.symbol], q)}</td>
     <td class="mn-table__num">${quote(stocks[o.symbol] || { kind: o.kind }, o.price)}</td>
     <td class="mn-table__num">${total}</td>
     <td><span class="mn-badge mn-badge--success">${ICON_CHECK}${th("orders.filled")}</span></td>

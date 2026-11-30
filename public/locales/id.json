@@ -184,5 +184,10 @@
   "error.no_position": "Tidak ada posisi terbuka untuk ditutup.",
   "error.unsupported_media_type": "Permintaan harus dikirim sebagai JSON.",
   "error.cross_site": "Permintaan lintas situs tidak diizinkan.",
-  "error.invalid_json": "Isi permintaan bukan JSON yang valid."
+  "error.invalid_json": "Isi permintaan bukan JSON yang valid.",
+
+  "error.invalid_step": "Jumlah harus kelipatan positif dari {step}.",
+  "ticket.lotSize": "Pecahan diizinkan, dengan kelipatan {step} {symbol}.",
+  "ticket.pctBuy": "Gunakan {pct} dari kas tersedia",
+  "ticket.pctSell": "Jual {pct} dari {symbol} Anda"
 }

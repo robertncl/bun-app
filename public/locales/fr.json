@@ -184,5 +184,10 @@
   "error.no_position": "Aucune position ouverte à clôturer.",
   "error.unsupported_media_type": "La requête doit être envoyée au format JSON.",
   "error.cross_site": "Les requêtes intersites ne sont pas autorisées.",
-  "error.invalid_json": "Le corps de la requête n’est pas un JSON valide."
+  "error.invalid_json": "Le corps de la requête n’est pas un JSON valide.",
+
+  "error.invalid_step": "La quantité doit être un multiple positif de {step}.",
+  "ticket.lotSize": "Fractions acceptées, par pas de {step} {symbol}.",
+  "ticket.pctBuy": "Utiliser {pct} des liquidités disponibles",
+  "ticket.pctSell": "Vendre {pct} de vos {symbol}"
 }

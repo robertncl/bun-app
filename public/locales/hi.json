@@ -184,5 +184,10 @@
   "error.no_position": "बंद करने के लिए कोई खुली पोज़िशन नहीं।",
   "error.unsupported_media_type": "अनुरोध JSON के रूप में भेजा जाना चाहिए।",
   "error.cross_site": "क्रॉस-साइट अनुरोधों की अनुमति नहीं है।",
-  "error.invalid_json": "अनुरोध का मुख्य भाग मान्य JSON नहीं है।"
+  "error.invalid_json": "अनुरोध का मुख्य भाग मान्य JSON नहीं है।",
+
+  "error.invalid_step": "मात्रा {step} का धनात्मक गुणज होनी चाहिए।",
+  "ticket.lotSize": "आंशिक मात्रा मान्य है, {step} {symbol} के चरणों में।",
+  "ticket.pctBuy": "उपलब्ध नकद का {pct} उपयोग करें",
+  "ticket.pctSell": "अपने {symbol} का {pct} बेचें"
 }

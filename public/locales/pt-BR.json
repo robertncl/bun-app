@@ -184,5 +184,10 @@
   "error.no_position": "Não há posição aberta para encerrar.",
   "error.unsupported_media_type": "A requisição deve ser enviada como JSON.",
   "error.cross_site": "Requisições entre sites não são permitidas.",
-  "error.invalid_json": "O corpo da requisição não é um JSON válido."
+  "error.invalid_json": "O corpo da requisição não é um JSON válido.",
+
+  "error.invalid_step": "A quantidade deve ser um múltiplo positivo de {step}.",
+  "ticket.lotSize": "Frações permitidas, em passos de {step} {symbol}.",
+  "ticket.pctBuy": "Usar {pct} do caixa disponível",
+  "ticket.pctSell": "Vender {pct} dos seus {symbol}"
 }

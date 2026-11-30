@@ -141,7 +141,8 @@ function t(key, params = {}) {
   return String(msg).replace(/\{(\w+)\}/g, (m, name) => {
     if (!Object.hasOwn(params, name)) return m;
     const v = params[name];
-    return typeof v === "number" ? num(v) : String(v);
+    // Up to 8 decimals so fractional quantities ("0.00012 BTC") survive.
+    return typeof v === "number" ? num(v, { maximumFractionDigits: 8 }) : String(v);
   });
 }
 
@@ -188,22 +189,24 @@ const fmt = {
   // Unit prices without a symbol, for dense tables. At least two decimals so
   // small prices (sugar at $0.21) still move visibly in zero-decimal
   // currencies such as JPY or IDR.
-  amount(usd, { signed = false } = {}) {
+  // `decimals` is the instrument's quote precision (DOGE quotes to 5), so
+  // sub-dollar coins keep their meaningful digits in every currency.
+  amount(usd, { signed = false, decimals = 2 } = {}) {
     const d = currencyDigits(i18n.currency);
     return num(toDisplay(usd), {
       minimumFractionDigits: d,
-      maximumFractionDigits: Math.max(d, 2),
+      maximumFractionDigits: Math.max(d, 2, decimals),
       signDisplay: signed ? "exceptZero" : "auto",
     });
   },
   // A unit price with the currency symbol (chart header, ticket, toasts).
-  price(usd) {
+  price(usd, { decimals = 2 } = {}) {
     const d = currencyDigits(i18n.currency);
     return num(toDisplay(usd), {
       style: "currency",
       currency: i18n.currency,
       minimumFractionDigits: d,
-      maximumFractionDigits: Math.max(d, 2),
+      maximumFractionDigits: Math.max(d, 2, decimals),
     });
   },
   // Index futures are quoted in index points, which are not money and are
@@ -217,6 +220,11 @@ const fmt = {
   },
   int(n) {
     return num(n, { maximumFractionDigits: 0 });
+  },
+  // A quantity of an instrument: whole units for shares, up to the lot
+  // size's decimals for coins (0.00012 BTC).
+  qty(n, decimals = 0) {
+    return num(n, { maximumFractionDigits: decimals });
   },
   pct(n, { digits = 2, signed = true } = {}) {
     return num(Number(n) / 100, {
