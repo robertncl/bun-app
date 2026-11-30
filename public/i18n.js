@@ -223,8 +223,8 @@ const fmt = {
   },
   // A quantity of an instrument: whole units for shares, up to the lot
   // size's decimals for coins (0.00012 BTC).
-  qty(n, decimals = 0) {
-    return num(n, { maximumFractionDigits: decimals });
+  qty(n, decimals = 0, { fixed = false } = {}) {
+    return num(n, { maximumFractionDigits: decimals, minimumFractionDigits: fixed ? decimals : 0 });
   },
   pct(n, { digits = 2, signed = true } = {}) {
     return num(Number(n) / 100, {

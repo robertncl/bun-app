@@ -36,6 +36,8 @@ let assetFilter = "all";
 let ticketKey = "";        // symbol|side|locale|currency the ticket markup was built for
 let interval = INTERVALS.includes(readPref(PREF_INTERVAL)) ? readPref(PREF_INTERVAL) : "1m";
 let candles = { key: "", list: [] }; // candles for `${symbol}|${interval}`
+let depth = { key: "", book: null, trades: [] }; // order book + tape for `symbol`
+const BOOK_LEVELS = 8;     // levels shown per side
 
 // --- formatting helpers ---------------------------------------------------
 const plClass = (n) => (n < 0 ? " down" : n > 0 ? " up" : "");
@@ -53,6 +55,8 @@ const floorToStep = (s, n) => {
   return Math.floor(n * f + 1e-9) / f;
 };
 const qtyText = (s, n) => fmt.qty(n, stepDecimals(s));
+// Fixed decimals so a column of sizes lines up (book, tape).
+const qtyCol = (s, n) => fmt.qty(n, stepDecimals(s), { fixed: true });
 // Everything interpolated into innerHTML is escaped, server data included:
 // symbols and currency codes come from fixed tables today, but the templates
 // shouldn't depend on that staying true.
@@ -224,6 +228,7 @@ function rerenderAll() {
   renderOrders();
   renderMarketList();
   renderChart();
+  renderDepth();
   renderTicket();
 }
 
@@ -369,6 +374,74 @@ function renderChart() {
     }));
 }
 
+// --- order book + recent trades ---------------------------------------
+// Asks above the spread, best ask nearest it; bids below, best bid nearest.
+// Sides are named in words, not colour (Modernist: hue never carries
+// meaning). Each row's grey bar is its cumulative size against the deepest
+// level shown.
+const depthURLs = (symbol) => [
+  `/api/orderbook/${encodeURIComponent(symbol)}?depth=${BOOK_LEVELS}`,
+  `/api/trades/${encodeURIComponent(symbol)}?limit=20`,
+];
+
+async function loadDepth() {
+  const symbol = selected;
+  if (!symbol) return;
+  try {
+    const [book, tape] = await Promise.all(depthURLs(symbol).map((u) => fetch(u).then((r) => r.json())));
+    if (symbol === selected) { depth = { key: symbol, book, trades: tape.trades }; renderDepth(); }
+  } catch (err) {
+    console.error("depth failed:", err);
+  }
+}
+
+function renderDepth() {
+  const s = stocks[selected];
+  const bookEl = $("book-body"), tapeEl = $("tape-body");
+  if (!s || depth.key !== s.symbol || !depth.book) {
+    bookEl.innerHTML = tapeEl.innerHTML = `<p class="bt-empty-card">${th("chart.loading")}</p>`;
+    return;
+  }
+  const { book, trades } = depth;
+  const maxTotal = Math.max(book.asks.at(-1).total, book.bids.at(-1).total) || 1;
+  const level = (l, kind) => `<tr class="bt-book__${kind}" style="--depth:${((l.total / maxTotal) * 100).toFixed(1)}%">
+      <td class="mn-table__num">${quote(s, l.price)}</td>
+      <td class="mn-table__num">${qtyCol(s, l.size)}</td>
+      <td class="mn-table__num">${qtyCol(s, l.total)}</td>
+    </tr>`;
+  const label = (key) => `<tr class="bt-book__label"><th scope="rowgroup" colspan="3">${th(key)}</th></tr>`;
+  const spreadPct = fmt.pct((book.spread / s.price) * 100, { digits: 3, signed: false });
+  bookEl.innerHTML = `<table class="mn-table bt-book">
+    <thead><tr>
+      <th scope="col" class="mn-table__num">${th("markets.colPrice", { currency: isPoints(s) ? t("depth.points") : i18n.currency })}</th>
+      <th scope="col" class="mn-table__num">${th("depth.colSize", { symbol: s.symbol })}</th>
+      <th scope="col" class="mn-table__num">${th("depth.colTotal", { symbol: s.symbol })}</th>
+    </tr></thead>
+    <tbody>${label("depth.asks")}${book.asks.slice().reverse().map((l) => level(l, "ask")).join("")}</tbody>
+    <tbody><tr class="bt-book__spread"><td colspan="3">
+      <span class="bt-book__last num">${quote(s, s.price, { withSymbol: true })}</span>
+      <span class="bt-book__gap">${th("depth.spread", { amount: quote(s, book.spread), pct: spreadPct })}</span>
+    </td></tr></tbody>
+    <tbody>${label("depth.bids")}${book.bids.map((l) => level(l, "bid")).join("")}</tbody>
+  </table>
+  <p class="bt-card-note">${th("depth.note")}</p>`;
+
+  tapeEl.innerHTML = !trades.length ? `<p class="bt-empty-card">${th("depth.noTrades")}</p>` : `<table class="mn-table bt-tape">
+    <thead><tr>
+      <th scope="col">${th("orders.colTime")}</th>
+      <th scope="col">${th("positions.colSide")}</th>
+      <th scope="col" class="mn-table__num">${th("markets.colPrice", { currency: isPoints(s) ? t("depth.points") : i18n.currency })}</th>
+      <th scope="col" class="mn-table__num">${th("depth.colSize", { symbol: s.symbol })}</th>
+    </tr></thead>
+    <tbody>${trades.map((tr) => `<tr${tr.own ? ' class="bt-tape__own"' : ""}>
+      <td class="bt-time">${fmt.time(tr.time)}</td>
+      <td>${esc(sideLabel(tr.side))}${tr.own ? ` <span class="mn-badge bt-tag">${th("depth.you")}</span>` : ""}</td>
+      <td class="mn-table__num">${quote(s, tr.price)}</td>
+      <td class="mn-table__num">${qtyCol(s, tr.size)}</td>
+    </tr>`).join("")}</tbody>
+  </table>`;
+}
+
 // --- ticket ----------------------------------------------------------
 function ticketSides(s) {
   return isFuture(s) ? ["long", "short"] : ["buy", "sell"];
@@ -378,7 +451,7 @@ function maxQty(s) {
   if (!portfolio) return 0;
   if (isFuture(s)) return Math.floor(portfolio.cash / s.marginPerContract);
   if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.shares || 0;
-  return floorToStep(s, portfolio.cash / s.price);
+  return floorToStep(s, portfolio.cash / (s.ask || s.price));
 }
 
 const ticketId = () => [selected, side, i18n.locale, i18n.currency].join("|");
@@ -484,10 +557,12 @@ function updateTicket() {
 
     btn.textContent = t(side === "long" ? "ticket.btnLong" : "ticket.btnShort", { count: qty, symbol: s.symbol });
   } else {
-    const total = qty * s.price;
+    // Market orders cross the spread: a buy pays the ask, a sell gets the bid.
+    const fill = side === "buy" ? s.ask : s.bid;
+    const total = qty * fill;
     const holding = portfolio?.holdings?.find((h) => h.symbol === s.symbol);
     const after = cash - total;
-    est.innerHTML = row("ticket.price", quote(s, s.price, { withSymbol: true })) + (side === "buy"
+    est.innerHTML = row(side === "buy" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, fill, { withSymbol: true })) + (side === "buy"
       ? `<div><dt>${th("ticket.estCost")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
         row("ticket.cashAfter", `<span class="${after < 0 ? "down" : ""}">${fmt.money(after)}</span>`, "bt-rule")
       : `<div><dt>${th("ticket.estProceeds")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
@@ -557,7 +632,7 @@ function selectStock(symbol) {
   renderMarketList();
   renderChart();
   renderTicket();
-  if (changed) loadCandles();
+  if (changed) { renderDepth(); loadCandles(); loadDepth(); }
 }
 
 // --- trading ---------------------------------------------------------
@@ -736,15 +811,22 @@ function syncNav() {
 // --- data loop ------------------------------------------------------
 async function refresh() {
   try {
-    const want = selected ? candleKey(selected) : "";
-    const [s, f, p, o, c] = await Promise.all([
-      fetch("/api/stocks").then((r) => r.json()),
-      fetch("/api/futures").then((r) => r.json()),
-      fetch("/api/portfolio").then((r) => r.json()),
-      fetch("/api/orders").then((r) => r.json()),
-      selected ? fetch(candlesURL(selected)).then((r) => r.json()) : null,
+    const sym = selected;
+    const want = sym ? candleKey(sym) : "";
+    const get = (u) => fetch(u).then((r) => r.json());
+    const [bookURL, tapeURL] = sym ? depthURLs(sym) : [];
+    const [s, f, p, o, c, book, tape] = await Promise.all([
+      get("/api/stocks"),
+      get("/api/futures"),
+      get("/api/portfolio"),
+      get("/api/orders"),
+      sym ? get(candlesURL(sym)) : null,
+      sym ? get(bookURL) : null,
+      sym ? get(tapeURL) : null,
     ]);
+    // Drop market-specific data if the user switched markets mid-flight.
     if (c && want === candleKey(selected)) candles = { key: want, list: c.candles };
+    if (book && tape && sym === selected) depth = { key: sym, book, trades: tape.trades };
 
     stocks = {};
     s.forEach((q) => (stocks[q.symbol] = q));
@@ -757,7 +839,7 @@ async function refresh() {
     renderOrders();
 
     if (!selected) selectStock(s[0]?.symbol);
-    else { renderMarketList(); renderChart(); renderTicket(); }
+    else { renderMarketList(); renderChart(); renderDepth(); renderTicket(); }
   } catch (err) {
     console.error("refresh failed:", err);
     $("updated-label").textContent = t("header.offline");

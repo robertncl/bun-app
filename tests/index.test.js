@@ -629,3 +629,77 @@ describe('Candles', () => {
     expect((await candles('%E0%A4%A')).status).toBe(400);
   });
 });
+
+describe('Order book & recent trades', () => {
+  const getJSON = (path) => api(path).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+  test('every quote carries a bid below and an ask above the last price', async () => {
+    const data = await (await api('/api/stocks')).json();
+    for (const q of data) {
+      expect(q.bid).toBeLessThanOrEqual(q.price);
+      expect(q.ask).toBeGreaterThanOrEqual(q.price);
+      expect(q.ask).toBeGreaterThan(q.bid);
+    }
+  });
+
+  test('market buys fill at the ask and sells at the bid', async () => {
+    const quote = async () => (await getJSON('/api/stocks/ETH')).body;
+    // Retry until quote → order → quote happens inside one 2-second tick, so
+    // the touch the order crossed is known exactly.
+    for (const side of ['buy', 'sell']) {
+      let checked = false;
+      for (let attempt = 0; attempt < 5 && !checked; attempt++) {
+        const q1 = await quote();
+        const { order } = await (await postOrder({ symbol: 'ETH', side, quantity: 0.01 })).json();
+        const q2 = await quote();
+        if (q1.updatedAt !== q2.updatedAt) continue;
+        expect(order.price).toBe(side === 'buy' ? q1.ask : q1.bid);
+        checked = true;
+      }
+      expect(checked).toBe(true);
+    }
+  });
+
+  test('the book is sorted away from the touch with cumulative totals', async () => {
+    const { status, body } = await getJSON('/api/orderbook/BTC?depth=10');
+    expect(status).toBe(200);
+    expect(body.asks).toHaveLength(10);
+    expect(body.bids).toHaveLength(10);
+    expect(body.asks[0].price).toBe(body.ask);
+    expect(body.bids[0].price).toBe(body.bid);
+    expect(body.spread).toBeCloseTo(body.ask - body.bid, 2);
+    for (const [levels, dir] of [[body.asks, 1], [body.bids, -1]]) {
+      let cum = 0;
+      for (let i = 0; i < levels.length; i++) {
+        if (i) expect(Math.sign(levels[i].price - levels[i - 1].price)).toBe(dir);
+        expect(levels[i].size).toBeGreaterThanOrEqual(0.00001);
+        cum += levels[i].size;
+        expect(levels[i].total).toBeCloseTo(cum, 5);
+      }
+    }
+  });
+
+  test('the book is stable within a tick', async () => {
+    const [a, b] = await Promise.all([getJSON('/api/orderbook/SOL'), getJSON('/api/orderbook/SOL')]);
+    if (a.body.updatedAt === b.body.updatedAt) expect(a.body).toEqual(b.body);
+  });
+
+  test('the tape lists recent prints newest first and flags your own fills', async () => {
+    const res = await postOrder({ symbol: 'LTC', side: 'buy', quantity: 0.5 });
+    const { order } = await res.json();
+    const { body } = await getJSON('/api/trades/LTC?limit=50');
+    expect(body.symbol).toBe('LTC');
+    const own = body.trades.find((t) => t.own && t.time === order.timestamp);
+    expect(own).toMatchObject({ price: order.price, size: 0.5, side: 'buy' });
+    for (let i = 1; i < body.trades.length; i++) expect(body.trades[i - 1].time).toBeGreaterThanOrEqual(body.trades[i].time);
+    expect(body.trades.every((t) => t.side === 'buy' || t.side === 'sell')).toBe(true);
+  });
+
+  test('validates symbol, depth and limit', async () => {
+    expect((await getJSON('/api/orderbook/NOPE')).status).toBe(404);
+    expect((await getJSON('/api/trades/NOPE')).status).toBe(404);
+    expect(await getJSON('/api/orderbook/BTC?depth=51')).toMatchObject({ status: 400, body: { code: 'invalid_limit' } });
+    expect(await getJSON('/api/trades/BTC?limit=0')).toMatchObject({ status: 400, body: { code: 'invalid_limit' } });
+    expect((await getJSON('/api/orderbook/%E0%A4%A')).status).toBe(400);
+  });
+});

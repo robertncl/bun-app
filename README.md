@@ -21,8 +21,13 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   - **Commodities** (10) — gold, silver, crude (WTI/Brent), natural gas, copper, and
     agricultural products (wheat, corn, coffee, sugar) — also traded spot.
   - **Derivatives** (9 futures) — metals, energy, grains and equity-index contracts.
-- **Spot trading** — buy/sell instruments outright; orders fill instantly at the current
-  price and are held long-only.
+- **Spot trading** — buy/sell instruments outright and hold long-only. Market orders fill
+  instantly and **cross the spread**: buys at the best ask, sells at the best bid.
+- **Order book & trade tape** — every quote carries a bid/ask spread scaled to the
+  instrument's volatility (BTC ≈ 1.75 bp, never under one price tick). The trade screen
+  shows an order book (8 levels a side, cumulative depth bars, spread row; synthetic depth
+  that's stable within a tick) and a recent-trades tape where your own fills are marked
+  "You".
 - **Derivatives trading** — cash-settled futures that trade on **margin** (leverage =
   1 ⁄ margin rate), can be held **long _or_ short**, and are **marked to market**
   continuously. Each contract controls a `multiplier` of the underlying, so notional =
@@ -82,6 +87,8 @@ The server starts on http://localhost:3000.
 | GET    | `/api/health`          | Liveness probe — `{ "status": "ok" }`.                   |
 | GET    | `/api/stocks`          | Spot instruments (equities, crypto, commodities) with price, change and sparkline. |
 | GET    | `/api/stocks/:symbol`  | One instrument with full price `history` (case-insensitive). |
+| GET    | `/api/orderbook/:symbol` | `{ bid, ask, spread, asks[], bids[] }`, each level `{ price, size, total }` (cumulative). `depth` 1–50 (default 15). |
+| GET    | `/api/trades/:symbol`  | Recent prints, newest first: `{ price, size, side, time, own? }`. `limit` 1–50 (default 30). |
 | GET    | `/api/candles/:symbol` | OHLCV candles, oldest first. `interval` = `1m` (default) / `5m` / `15m` / `1h` / `4h`; `limit` 1–300 (default 100). |
 | GET    | `/api/futures`         | Futures contracts with `multiplier`, `marginRate`, `leverage`, `notional` and `marginPerContract`. |
 | GET    | `/api/portfolio`       | Cash, holdings, futures positions, margin used, equity and realized/unrealized P&L. |

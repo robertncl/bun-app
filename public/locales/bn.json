@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"one": "{count}টি ক্যান্ডেল · {interval}", "other": "{count}টি ক্যান্ডেল · {interval}"},
 
   "error.invalid_interval": "অসমর্থিত ক্যান্ডেল সময়সীমা।",
-  "error.invalid_limit": "অনুরোধ করা ক্যান্ডেলের সংখ্যা সীমার বাইরে।"
+  "error.invalid_limit": "অনুরোধ করা ক্যান্ডেলের সংখ্যা সীমার বাইরে।",
+
+  "depth.book": "অর্ডার বুক",
+  "depth.trades": "সাম্প্রতিক ট্রেড",
+  "depth.asks": "আস্ক · বিক্রেতা",
+  "depth.bids": "বিড · ক্রেতা",
+  "depth.colSize": "পরিমাণ ({symbol})",
+  "depth.colTotal": "মোট ({symbol})",
+  "depth.spread": "স্প্রেড {amount} ({pct})",
+  "depth.note": "মার্কেট অর্ডার সেরা আস্কে কেনে এবং সেরা বিডে বিক্রি করে।",
+  "depth.you": "আপনি",
+  "depth.noTrades": "এখনও কোনো ট্রেড নেই।",
+  "depth.points": "পয়েন্ট",
+  "ticket.bestAsk": "সেরা আস্ক",
+  "ticket.bestBid": "সেরা বিড"
 }

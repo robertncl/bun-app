@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"one": "{count} свеча · {interval}", "few": "{count} свечи · {interval}", "many": "{count} свечей · {interval}", "other": "{count} свечи · {interval}"},
 
   "error.invalid_interval": "Неподдерживаемый таймфрейм свечей.",
-  "error.invalid_limit": "Запрошенное число свечей вне допустимого диапазона."
+  "error.invalid_limit": "Запрошенное число свечей вне допустимого диапазона.",
+
+  "depth.book": "Стакан",
+  "depth.trades": "Последние сделки",
+  "depth.asks": "Продажа (ask)",
+  "depth.bids": "Покупка (bid)",
+  "depth.colSize": "Объём ({symbol})",
+  "depth.colTotal": "Итого ({symbol})",
+  "depth.spread": "Спред {amount} ({pct})",
+  "depth.note": "Рыночные заявки покупают по лучшему ask и продают по лучшему bid.",
+  "depth.you": "Вы",
+  "depth.noTrades": "Сделок пока нет.",
+  "depth.points": "пт",
+  "ticket.bestAsk": "Лучший ask",
+  "ticket.bestBid": "Лучший bid"
 }

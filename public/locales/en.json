@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"one": "{count} candle · {interval}", "other": "{count} candles · {interval}"},
 
   "error.invalid_interval": "Unsupported candle interval.",
-  "error.invalid_limit": "Too many or too few candles requested."
+  "error.invalid_limit": "Too many or too few candles requested.",
+
+  "depth.book": "Order book",
+  "depth.trades": "Recent trades",
+  "depth.asks": "Asks · sellers",
+  "depth.bids": "Bids · buyers",
+  "depth.colSize": "Amount ({symbol})",
+  "depth.colTotal": "Total ({symbol})",
+  "depth.spread": "Spread {amount} ({pct})",
+  "depth.note": "Market orders buy at the best ask and sell at the best bid.",
+  "depth.you": "You",
+  "depth.noTrades": "No trades yet.",
+  "depth.points": "pts",
+  "ticket.bestAsk": "Best ask",
+  "ticket.bestBid": "Best bid"
 }

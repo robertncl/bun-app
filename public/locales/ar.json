@@ -232,5 +232,19 @@
   "chart.candlesCaption": {"zero": "لا توجد شموع · {interval}", "one": "شمعة واحدة · {interval}", "two": "شمعتان · {interval}", "few": "{count} شموع · {interval}", "many": "{count} شمعة · {interval}", "other": "{count} شمعة · {interval}"},
 
   "error.invalid_interval": "إطار زمني غير مدعوم للشموع.",
-  "error.invalid_limit": "عدد الشموع المطلوب خارج النطاق."
+  "error.invalid_limit": "عدد الشموع المطلوب خارج النطاق.",
+
+  "depth.book": "دفتر الأوامر",
+  "depth.trades": "أحدث الصفقات",
+  "depth.asks": "عروض البيع",
+  "depth.bids": "طلبات الشراء",
+  "depth.colSize": "الكمية ({symbol})",
+  "depth.colTotal": "الإجمالي ({symbol})",
+  "depth.spread": "الفارق {amount} ({pct})",
+  "depth.note": "أوامر السوق تشتري بأفضل سعر بيع وتبيع بأفضل سعر شراء.",
+  "depth.you": "أنت",
+  "depth.noTrades": "لا توجد صفقات بعد.",
+  "depth.points": "نقطة",
+  "ticket.bestAsk": "أفضل سعر بيع",
+  "ticket.bestBid": "أفضل سعر شراء"
 }

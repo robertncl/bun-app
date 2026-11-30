@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"one": "{count} candle · {interval}", "many": "{count} de candles · {interval}", "other": "{count} candles · {interval}"},
 
   "error.invalid_interval": "Tempo gráfico não suportado.",
-  "error.invalid_limit": "Quantidade de candles solicitada fora do intervalo."
+  "error.invalid_limit": "Quantidade de candles solicitada fora do intervalo.",
+
+  "depth.book": "Livro de ofertas",
+  "depth.trades": "Negócios recentes",
+  "depth.asks": "Ofertas de venda",
+  "depth.bids": "Ofertas de compra",
+  "depth.colSize": "Quantidade ({symbol})",
+  "depth.colTotal": "Acumulado ({symbol})",
+  "depth.spread": "Spread {amount} ({pct})",
+  "depth.note": "Ordens a mercado compram pela melhor oferta de venda e vendem pela melhor oferta de compra.",
+  "depth.you": "Você",
+  "depth.noTrades": "Nenhum negócio ainda.",
+  "depth.points": "pts",
+  "ticket.bestAsk": "Melhor oferta de venda",
+  "ticket.bestBid": "Melhor oferta de compra"
 }

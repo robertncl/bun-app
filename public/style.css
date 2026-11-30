@@ -260,6 +260,40 @@
 }
 .bt-stats dd { margin: var(--mn-space-1) 0 0; font-size: 18px; font-weight: 700; }
 
+/* ---------- Order book + recent trades ---------- */
+/* Two compact ruled tables side by side; they stack on narrow screens. */
+.bt-depth {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--mn-space-5) var(--mn-grid-gutter);
+  padding-top: var(--mn-space-3);
+  border-top: var(--mn-stroke-rule) solid var(--mn-rule-strong);
+}
+.bt-depth__panel { min-width: 0; }
+.bt-depth__title { margin: 0 0 var(--mn-space-2); font-size: 20px; line-height: 1.2; font-weight: 700; }
+.bt-book, .bt-tape { font-size: 14px; }
+.bt-book { table-layout: fixed; }
+.bt-tape .bt-time { white-space: nowrap; }
+.bt-book td, .bt-tape td { padding-block: 5px; border-bottom: 0; }
+.bt-book tbody tr:hover, .bt-tape tbody tr:hover { background: none; }
+/* Depth bar: the row's cumulative size, grown from the right edge as on
+   most exchanges. */
+.bt-book__ask, .bt-book__bid {
+  background: linear-gradient(to left, var(--mn-paper-2) var(--depth), transparent var(--depth)) !important;
+}
+.bt-book__label th {
+  padding: var(--mn-space-2) 0 2px;
+  border-bottom: 0;
+  text-align: start;
+}
+.bt-book__spread td {
+  padding-block: var(--mn-space-2);
+  border-block: var(--mn-stroke-hair) solid var(--mn-ink);
+}
+.bt-book__last { font-size: 18px; font-weight: 700; margin-inline-end: var(--mn-space-3); }
+.bt-book__gap { color: var(--mn-ink-3); }
+.bt-tape__own td { font-weight: 700; }
+
 /* ---------- Ticket ---------- */
 .bt-ticket { flex: 1 1 320px; }
 .bt-ticket__body { display: flex; flex-direction: column; gap: var(--mn-space-3); }
