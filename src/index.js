@@ -392,6 +392,7 @@ function tickMarket() {
     updateCandle(q, vol);
     refreshChange(q);
     printTrades(q, Math.floor(rand(1, 4)));
+    matchOrders(q);
   }
 }
 
@@ -551,6 +552,8 @@ function portfolioView() {
       symbol,
       name: q ? q.name : symbol,
       shares: h.shares,
+      reserved: h.reserved || 0,       // promised to resting sell orders
+      available: available(q, h),
       avgCost: round2(h.avgCost),
       price,
       changePct: q ? q.changePct : 0,
@@ -596,9 +599,12 @@ function portfolioView() {
   }
   positions.sort((a, b) => b.notional - a.notional);
 
-  const equity = round2(portfolio.cash + marketValue + marginUsed + openPL);
+  // Cash set aside for resting buy orders is still the account's money.
+  const reserved = round2(openOrders.reduce((sum, o) => sum + (o.side === "buy" ? o.reserved : 0), 0));
+  const equity = round2(portfolio.cash + reserved + marketValue + marginUsed + openPL);
   return {
-    cash: round2(portfolio.cash),
+    cash: round2(portfolio.cash),   // free cash; excludes `reserved`
+    reserved,
     startingCash: portfolio.startingCash,
     marketValue: round2(marketValue),
     costBasis: round2(costBasis),
@@ -632,10 +638,72 @@ function checkQuantity(q, quantity) {
     ? { error: "Quantity must be a positive whole number", code: "invalid_quantity", status: 400 }
     : { error: `Quantity must be a positive multiple of ${q.step}`, code: "invalid_step", step: q.step, status: 400 };
 }
+// ---------------------------------------------------------------------------
+// Spot order engine: market, limit and stop orders
+//
+// Market orders fill at the touch. A limit order that crosses the book is
+// marketable and fills at the touch straight away; otherwise it rests, and
+// the cash (buys) or coins (sells) it needs are reserved so the account can't
+// spend them twice. A stop is a stop-market order: it rests until the touch
+// reaches the stop price, then fills at market. Resting orders are matched on
+// every tick by matchOrders(): a limit fills at its own price, a triggered
+// stop at the touch.
+// ---------------------------------------------------------------------------
+const ORDER_TYPES = ["market", "limit", "stop"];
+const MAX_OPEN_ORDERS = 50;
+const openOrders = [];        // resting limit/stop orders, oldest first
+
+function logOrder(order) {
+  orders.unshift(order);
+  if (orders.length > 100) orders.pop();
+}
+
+// Units of a holding not already promised to a resting sell order.
+const available = (q, h) => (h ? roundQty(q, h.shares - (h.reserved || 0)) : 0);
+
+// Applies a fill to cash and holdings and logs it. Callers have already
+// checked funds/units and released any reservation the order held.
+function fillSpot(q, side, qty, price, meta = {}) {
+  const total = round2(price * qty);
+  if (side === "buy") {
+    portfolio.cash = round2(portfolio.cash - total);
+    const h = portfolio.holdings[q.symbol] || { shares: 0, avgCost: 0, reserved: 0 };
+    const shares = roundQty(q, h.shares + qty);
+    h.avgCost = (h.avgCost * h.shares + price * qty) / shares;
+    h.shares = shares;
+    portfolio.holdings[q.symbol] = h;
+  } else {
+    const h = portfolio.holdings[q.symbol];
+    portfolio.cash = round2(portfolio.cash + total);
+    portfolio.realizedPL = round2(portfolio.realizedPL + (price - h.avgCost) * qty);
+    h.shares = roundQty(q, h.shares - qty);
+    if (h.shares <= 0) delete portfolio.holdings[q.symbol];
+  }
+  const order = {
+    id: meta.id ?? orderSeq++,
+    kind: "spot",
+    symbol: q.symbol,
+    name: q.name,
+    side,
+    type: meta.type || "market",
+    quantity: qty,
+    price,
+    total,
+    status: "filled",
+    ...(meta.limitPrice !== undefined && { limitPrice: meta.limitPrice }),
+    ...(meta.stopPrice !== undefined && { stopPrice: meta.stopPrice }),
+    timestamp: Date.now(),
+  };
+  logOrder(order);
+  recordTrade(q, { price, size: qty, side, time: order.timestamp, own: true });
+  return order;
+}
+
 function placeOrder(req) {
   const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
   const side = typeof req.side === "string" ? req.side.toLowerCase() : "";
   const quantity = Number(req.quantity);
+  const type = req.type === undefined ? "market" : String(req.type).toLowerCase();
 
   if (!market[symbol]) {
     return { error: "Unknown symbol", code: "unknown_symbol", status: 400 };
@@ -646,54 +714,139 @@ function placeOrder(req) {
   if (side !== "buy" && side !== "sell") {
     return { error: "Side must be 'buy' or 'sell'", code: "invalid_side", status: 400 };
   }
+  if (!ORDER_TYPES.includes(type)) {
+    return { error: "Order type must be 'market', 'limit' or 'stop'", code: "invalid_order_type", status: 400 };
+  }
 
   const q = market[symbol];
   const qtyError = checkQuantity(q, quantity);
   if (qtyError) return qtyError;
   const qty = roundQty(q, quantity);
-  // Market orders cross the spread: buy at the ask, sell at the bid.
+  const h = portfolio.holdings[symbol];
   const { bid, ask } = touch(q);
-  const price = side === "buy" ? ask : bid;
-  const total = round2(price * qty);
+  const touchPx = side === "buy" ? ask : bid;
 
-  if (side === "buy") {
-    if (total > portfolio.cash) {
-      return { error: "Insufficient funds", code: "insufficient_funds", status: 400 };
-    }
-    portfolio.cash = round2(portfolio.cash - total);
-    const h = portfolio.holdings[symbol] || { shares: 0, avgCost: 0 };
-    const shares = roundQty(q, h.shares + qty);
-    h.avgCost = (h.avgCost * h.shares + price * qty) / shares;
-    h.shares = shares;
-    portfolio.holdings[symbol] = h;
-  } else {
-    const h = portfolio.holdings[symbol];
-    if (!h || h.shares < qty) {
-      return { error: "Insufficient shares", code: "insufficient_shares", status: 400 };
-    }
-    portfolio.cash = round2(portfolio.cash + total);
-    portfolio.realizedPL = round2(portfolio.realizedPL + (price - h.avgCost) * qty);
-    h.shares = roundQty(q, h.shares - qty);
-    if (h.shares <= 0) delete portfolio.holdings[symbol];
+  // Funds/units check for an order filling now at `px`.
+  const canFill = (px) =>
+    side === "buy"
+      ? round2(px * qty) <= portfolio.cash ||
+        { error: "Insufficient funds", code: "insufficient_funds", status: 400 }
+      : available(q, h) >= qty ||
+        { error: "Insufficient shares", code: "insufficient_shares", status: 400 };
+
+  if (type === "market") {
+    const ok = canFill(touchPx);
+    if (ok !== true) return ok;
+    return { order: fillSpot(q, side, qty, touchPx), status: 200 };
   }
 
+  const raw = Number(type === "limit" ? req.price : req.stopPrice);
+  const px = roundPrice(q, raw);
+  if (!Number.isFinite(raw) || px <= 0) {
+    return { error: `${type === "limit" ? "Limit" : "Stop"} price must be a positive number`, code: "invalid_price", status: 400 };
+  }
+  const priceKey = type === "limit" ? "limitPrice" : "stopPrice";
+
+  if (type === "limit" && (side === "buy" ? px >= ask : px <= bid)) {
+    // Marketable limit: fills now at the touch, which is at least as good as
+    // the limit.
+    const ok = canFill(touchPx);
+    if (ok !== true) return ok;
+    return { order: fillSpot(q, side, qty, touchPx, { type, limitPrice: px }), status: 200 };
+  }
+  if (type === "stop" && (side === "buy" ? ask >= px : bid <= px)) {
+    return { error: "The stop price has already been reached", code: "stop_would_trigger", status: 400 };
+  }
+  if (openOrders.length >= MAX_OPEN_ORDERS) {
+    return { error: `At most ${MAX_OPEN_ORDERS} open orders`, code: "too_many_orders", status: 400 };
+  }
+
+  // Rest the order, reserving what it will need.
+  let reserved;
+  if (side === "buy") {
+    reserved = round2(px * qty);
+    if (reserved > portfolio.cash) return { error: "Insufficient funds", code: "insufficient_funds", status: 400 };
+    portfolio.cash = round2(portfolio.cash - reserved);
+  } else {
+    if (available(q, h) < qty) return { error: "Insufficient shares", code: "insufficient_shares", status: 400 };
+    h.reserved = roundQty(q, (h.reserved || 0) + qty);
+    reserved = qty;
+  }
   const order = {
     id: orderSeq++,
     kind: "spot",
     symbol,
     name: q.name,
     side,
+    type,
     quantity: qty,
-    price,
-    total,
-    timestamp: Date.now(),
+    [priceKey]: px,
+    reserved,
+    status: "open",
+    createdAt: Date.now(),
   };
-  orders.unshift(order);
-  if (orders.length > 100) orders.pop();
-  recordTrade(q, { price, size: qty, side, time: order.timestamp, own: true });
-
+  openOrders.push(order);
   return { order, status: 200 };
 }
+
+function releaseReservation(o) {
+  if (o.side === "buy") {
+    portfolio.cash = round2(portfolio.cash + o.reserved);
+  } else {
+    const h = portfolio.holdings[o.symbol];
+    h.reserved = roundQty(market[o.symbol], h.reserved - o.reserved);
+  }
+}
+
+// Fills or triggers resting orders for one instrument at its current touch.
+function matchOrders(q) {
+  const { bid, ask } = touch(q);
+  for (const o of openOrders.filter((x) => x.symbol === q.symbol)) {
+    const buy = o.side === "buy";
+    const hit = o.type === "limit"
+      ? (buy ? ask <= o.limitPrice : bid >= o.limitPrice)
+      : (buy ? ask >= o.stopPrice : bid <= o.stopPrice);
+    if (!hit) continue;
+    openOrders.splice(openOrders.indexOf(o), 1);
+    releaseReservation(o);
+    const meta = { id: o.id, type: o.type, limitPrice: o.limitPrice, stopPrice: o.stopPrice };
+    if (o.type === "limit") {
+      fillSpot(q, o.side, o.quantity, o.limitPrice, meta);
+      continue;
+    }
+    // Triggered stop: a market order now. A buy stop's fill can exceed what
+    // it reserved at the stop price; if the account can't cover it, reject.
+    const px = buy ? ask : bid;
+    if (buy && round2(px * o.quantity) > portfolio.cash) {
+      logOrder({ ...o, status: "rejected", reason: "insufficient_funds", reserved: undefined, timestamp: Date.now() });
+      continue;
+    }
+    fillSpot(q, o.side, o.quantity, px, meta);
+  }
+}
+
+function cancelOrder(req) {
+  const id = Number(req.id);
+  const o = openOrders.find((x) => x.id === id);
+  if (!o) return { error: "No open order with that id", code: "order_not_found", status: 404 };
+  openOrders.splice(openOrders.indexOf(o), 1);
+  releaseReservation(o);
+  const order = { ...o, status: "cancelled", reserved: undefined, timestamp: Date.now() };
+  logOrder(order);
+  return { order, status: 200 };
+}
+
+// Test hook: lets the suite move a price across a resting order and run the
+// matcher deterministically instead of waiting on random ticks.
+export const testing = {
+  setPrice(symbol, price) {
+    const q = market[symbol];
+    q.raw = q.price = roundPrice(q, price);
+    q.updatedAt = Date.now();
+  },
+  matchOrders: (symbol) => matchOrders(market[symbol]),
+  touch: (symbol) => touch(market[symbol]),
+};
 
 // ---------------------------------------------------------------------------
 // Derivatives execution (cash-settled futures)
@@ -949,12 +1102,17 @@ async function handleRequest(req) {
       return json(orders);
     }
 
+    if (pathname === "/api/orders/open" && req.method === "GET") {
+      return json(openOrders.slice().reverse());
+    }
+
     if (pathname === "/api/fx" && req.method === "GET") {
       return json({ base: BASE_CURRENCY, indicative: true, rates: FX_RATES });
     }
 
     const writeHandlers = {
       "/api/orders": placeOrder,
+      "/api/orders/cancel": cancelOrder,
       "/api/futures/orders": openFuture,
       "/api/futures/close": closeFuture,
     };

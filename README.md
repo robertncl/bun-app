@@ -23,6 +23,12 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   - **Derivatives** (9 futures) — metals, energy, grains and equity-index contracts.
 - **Spot trading** — buy/sell instruments outright and hold long-only. Market orders fill
   instantly and **cross the spread**: buys at the best ask, sells at the best bid.
+- **Limit & stop orders** (spot) — a limit that crosses the book fills at once at the touch;
+  otherwise it rests and its cash (buys) or units (sells) are **reserved**, so they can't be
+  spent twice. Stops are stop-market orders that trigger when the touch reaches the stop
+  price. Resting orders are matched every tick (limits fill at their price, triggered stops
+  at the touch), appear under **Open orders** with Cancel, and toast when they fill.
+  Clicking a price in the order book pre-fills a limit order there.
 - **Order book & trade tape** — every quote carries a bid/ask spread scaled to the
   instrument's volatility (BTC ≈ 1.75 bp, never under one price tick). The trade screen
   shows an order book (8 levels a side, cumulative depth bars, spread row; synthetic depth
@@ -93,7 +99,9 @@ The server starts on http://localhost:3000.
 | GET    | `/api/futures`         | Futures contracts with `multiplier`, `marginRate`, `leverage`, `notional` and `marginPerContract`. |
 | GET    | `/api/portfolio`       | Cash, holdings, futures positions, margin used, equity and realized/unrealized P&L. |
 | GET    | `/api/orders`          | Executed orders (spot and futures), newest first.       |
-| POST   | `/api/orders`          | Place a spot market order (buy/sell).                    |
+| POST   | `/api/orders`          | Place a spot order: `{ symbol, side, quantity, type?, price?, stopPrice? }`. `type` = `market` (default) / `limit` (`price`) / `stop` (`stopPrice`). Resting orders return `status: "open"`. |
+| GET    | `/api/orders/open`     | Resting limit/stop orders, newest first, with what each has `reserved`. |
+| POST   | `/api/orders/cancel`   | `{ id }` — cancel a resting order and release its reservation. |
 | POST   | `/api/futures/orders`  | Open/add a futures position (long/short).                |
 | POST   | `/api/futures/close`   | Close a futures position (all, or `contracts` of it).    |
 | GET    | `/api/fx`              | Display-currency rates per 1 USD (`{ base, indicative, rates }`); fixed, simulated. |
