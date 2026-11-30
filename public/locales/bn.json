@@ -284,5 +284,22 @@
   "toast.liquidated": "আপনার {symbol} পজিশন ({count}) লিকুইডেট হয়েছে; এর {amount} মার্জিন হারিয়েছে।",
   "summary.funding": "ফান্ডিং",
   "error.invalid_leverage": "লিভারেজ অবশ্যই ১ থেকে ৫০-এর মধ্যে পূর্ণসংখ্যা হতে হবে।",
-  "error.leverage_mismatch": "এই পজিশন ইতিমধ্যে {leverage} লিভারেজ ব্যবহার করছে।"
+  "error.leverage_mismatch": "এই পজিশন ইতিমধ্যে {leverage} লিভারেজ ব্যবহার করছে।",
+
+  "tabs.fav": "★ পছন্দের",
+  "markets.colFav": "পছন্দের",
+  "markets.star": "{symbol} পছন্দের তালিকায় যোগ করুন",
+  "markets.unstar": "{symbol} পছন্দের তালিকা থেকে সরান",
+  "markets.noFavorites": "এখনও কোনো পছন্দের নেই। বাজারের পাশে ☆ চাপুন এখানে রাখতে।",
+  "alerts.title": "মূল্য সতর্কতা",
+  "alerts.price": "{symbol} এই দামে পৌঁছালে জানান ({currency})",
+  "alerts.add": "সতর্কতা যোগ করুন",
+  "alerts.empty": "কোনো সতর্কতা নেই। একটি দাম ঠিক করুন, বাজার সেখানে পৌঁছালে BunTrade জানাবে।",
+  "alerts.above": "{symbol} {price}-এ উঠলে",
+  "alerts.below": "{symbol} {price}-এ নামলে",
+  "alerts.remove": "সতর্কতা সরান: {condition}",
+  "alerts.set": "মূল্য সতর্কতা সেট আছে",
+  "alerts.note": "সতর্কতা এই ব্রাউজারে থাকে এবং BunTrade খোলা থাকলে কাজ করে।",
+  "toast.alertAdded": "সতর্কতা সেট: {condition}।",
+  "toast.alertHit": "মূল্য সতর্কতা: {symbol} {price}-এ পৌঁছেছে।"
 }

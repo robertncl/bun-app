@@ -284,5 +284,22 @@
   "toast.liquidated": "Tu posición en {symbol} ({count}) fue liquidada; se pierde su margen de {amount}.",
   "summary.funding": "Financiación",
   "error.invalid_leverage": "El apalancamiento debe ser un número entero entre 1 y 50.",
-  "error.leverage_mismatch": "Esta posición ya usa un apalancamiento de {leverage}."
+  "error.leverage_mismatch": "Esta posición ya usa un apalancamiento de {leverage}.",
+
+  "tabs.fav": "★ Favoritos",
+  "markets.colFav": "Favorito",
+  "markets.star": "Añadir {symbol} a favoritos",
+  "markets.unstar": "Quitar {symbol} de favoritos",
+  "markets.noFavorites": "Aún no hay favoritos. Pulsa ☆ junto a un mercado para fijarlo aquí.",
+  "alerts.title": "Alertas de precio",
+  "alerts.price": "Avisar cuando {symbol} llegue a ({currency})",
+  "alerts.add": "Añadir alerta",
+  "alerts.empty": "No hay alertas. Fija un precio y BunTrade te avisará cuando el mercado lo alcance.",
+  "alerts.above": "{symbol} sube a {price}",
+  "alerts.below": "{symbol} baja a {price}",
+  "alerts.remove": "Quitar alerta: {condition}",
+  "alerts.set": "Alerta de precio activa",
+  "alerts.note": "Las alertas se guardan en este navegador y saltan mientras BunTrade está abierto.",
+  "toast.alertAdded": "Alerta creada: {condition}.",
+  "toast.alertHit": "Alerta de precio: {symbol} llegó a {price}."
 }

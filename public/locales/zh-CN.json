@@ -284,5 +284,22 @@
   "toast.liquidated": "您的 {symbol} 仓位（{count}）已被强平，{amount} 保证金已损失。",
   "summary.funding": "资金费",
   "error.invalid_leverage": "杠杆必须是 1 到 50 之间的整数。",
-  "error.leverage_mismatch": "该仓位已使用 {leverage} 杠杆。"
+  "error.leverage_mismatch": "该仓位已使用 {leverage} 杠杆。",
+
+  "tabs.fav": "★ 自选",
+  "markets.colFav": "自选",
+  "markets.star": "将 {symbol} 加入自选",
+  "markets.unstar": "将 {symbol} 移出自选",
+  "markets.noFavorites": "暂无自选。点击市场旁的 ☆ 即可添加。",
+  "alerts.title": "价格提醒",
+  "alerts.price": "当 {symbol} 达到以下价格时提醒（{currency}）",
+  "alerts.add": "添加提醒",
+  "alerts.empty": "暂无提醒。设置一个价格，市场到达时 BunTrade 会通知您。",
+  "alerts.above": "{symbol} 涨至 {price}",
+  "alerts.below": "{symbol} 跌至 {price}",
+  "alerts.remove": "删除提醒：{condition}",
+  "alerts.set": "已设价格提醒",
+  "alerts.note": "提醒保存在此浏览器中，并在 BunTrade 打开时生效。",
+  "toast.alertAdded": "已设置提醒：{condition}。",
+  "toast.alertHit": "价格提醒：{symbol} 已达到 {price}。"
 }

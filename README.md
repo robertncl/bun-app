@@ -23,6 +23,12 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   - **Derivatives** (9 futures) — metals, energy, grains and equity-index contracts.
 - **Spot trading** — buy/sell instruments outright and hold long-only. Market orders fill
   instantly and **cross the spread**: buys at the best ask, sells at the best bid.
+- **Watchlist & price alerts** — star any market (☆/★) to pin it under a **Favorites** tab, and
+  set one-shot price alerts on any market ("SOL rises to $170" / "falls to $150" — the
+  direction follows the target's side of the market). Markets with an alert show a bell; when
+  the price reaches it you get a toast, plus a browser notification if you allowed them and
+  the tab is in the background. Both are kept in this browser (per viewer), not on the shared
+  account.
 - **Perpetual futures** — BTC-PERP, ETH-PERP, SOL-PERP, DOGE-PERP: no expiry, sized in coins,
   priced off the spot index plus a small mean-reverting premium. Pick **1–50× leverage** per
   position on **isolated margin** (initial margin = notional ÷ leverage, maintenance 0.5%).

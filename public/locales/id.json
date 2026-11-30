@@ -284,5 +284,22 @@
   "toast.liquidated": "Posisi {symbol} Anda ({count}) terlikuidasi; margin {amount} hilang.",
   "summary.funding": "Funding",
   "error.invalid_leverage": "Leverage harus bilangan bulat dari 1 sampai 50.",
-  "error.leverage_mismatch": "Posisi ini sudah memakai leverage {leverage}."
+  "error.leverage_mismatch": "Posisi ini sudah memakai leverage {leverage}.",
+
+  "tabs.fav": "★ Favorit",
+  "markets.colFav": "Favorit",
+  "markets.star": "Tambahkan {symbol} ke favorit",
+  "markets.unstar": "Hapus {symbol} dari favorit",
+  "markets.noFavorites": "Belum ada favorit. Ketuk ☆ di samping pasar untuk menyematkannya di sini.",
+  "alerts.title": "Peringatan harga",
+  "alerts.price": "Beri tahu saat {symbol} mencapai ({currency})",
+  "alerts.add": "Tambah peringatan",
+  "alerts.empty": "Tidak ada peringatan. Tetapkan harga dan BunTrade akan memberi tahu saat pasar mencapainya.",
+  "alerts.above": "{symbol} naik ke {price}",
+  "alerts.below": "{symbol} turun ke {price}",
+  "alerts.remove": "Hapus peringatan: {condition}",
+  "alerts.set": "Peringatan harga aktif",
+  "alerts.note": "Peringatan disimpan di browser ini dan aktif selama BunTrade terbuka.",
+  "toast.alertAdded": "Peringatan dipasang: {condition}.",
+  "toast.alertHit": "Peringatan harga: {symbol} mencapai {price}."
 }
