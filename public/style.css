@@ -229,6 +229,11 @@
 .bt-chart__quote { display: flex; flex-direction: column; align-items: flex-end; gap: var(--mn-space-2); }
 .bt-chart__price { font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: -0.02em; }
 .bt-chart__chg { font-size: 14px; font-weight: 600; }
+/* Candle interval switch: the Modernist tab look, current interval underlined. */
+.bt-intervals { gap: var(--mn-space-4); }
+.bt-intervals .mn-tab { min-height: 36px; }
+.bt-intervals .mn-tab[aria-pressed="true"] { color: var(--mn-blue); box-shadow: inset 0 -2px 0 var(--mn-blue); }
+.bt-chart__empty { display: grid; place-items: center; aspect-ratio: 690 / 260; color: var(--mn-ink-3); }
 .bt-figure { margin: 0; display: flex; flex-direction: column; gap: var(--mn-space-2); }
 .bt-figure svg { width: 100%; height: auto; display: block; }
 .bt-figure figcaption {

@@ -560,3 +560,72 @@ describe('Crypto markets & fractional trading', () => {
     expect(await res.json()).toMatchObject({ code: 'invalid_quantity' });
   });
 });
+
+describe('Candles', () => {
+  const candles = (path) => api(`/api/candles/${path}`).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+  test('returns 1-minute OHLCV candles, oldest first, ending at the live price', async () => {
+    const { status, body } = await candles('BTC?interval=1m&limit=30');
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ symbol: 'BTC', interval: '1m' });
+    expect(body.candles).toHaveLength(30);
+    for (const c of body.candles) {
+      expect(c.h).toBeGreaterThanOrEqual(Math.max(c.o, c.c));
+      expect(c.l).toBeLessThanOrEqual(Math.min(c.o, c.c));
+      expect(c.v).toBeGreaterThanOrEqual(0);
+      expect(c.t % 60_000).toBe(0);
+    }
+    for (let i = 1; i < body.candles.length; i++) {
+      expect(body.candles[i].t - body.candles[i - 1].t).toBe(60_000);
+    }
+    const quote = await (await api('/api/stocks/BTC')).json();
+    // The newest candle closes at the current price (allow one tick of drift).
+    expect(Math.abs(body.candles.at(-1).c - quote.price) / quote.price).toBeLessThan(0.1);
+  });
+
+  test('coarser intervals aggregate the 1-minute series on interval boundaries', async () => {
+    const [one, five] = await Promise.all([candles('ETH?interval=1m&limit=300'), candles('ETH?interval=5m&limit=10')]);
+    const fives = five.body.candles;
+    expect(fives).toHaveLength(10);
+    // Check a complete 5-minute bucket (not the still-forming last one).
+    const bucket = fives.at(-2);
+    expect(bucket.t % 300_000).toBe(0);
+    const parts = one.body.candles.filter((c) => c.t >= bucket.t && c.t < bucket.t + 300_000);
+    expect(parts).toHaveLength(5);
+    expect(bucket.o).toBe(parts[0].o);
+    expect(bucket.c).toBe(parts.at(-1).c);
+    expect(bucket.h).toBe(Math.max(...parts.map((c) => c.h)));
+    expect(bucket.l).toBe(Math.min(...parts.map((c) => c.l)));
+    expect(bucket.v).toBeCloseTo(parts.reduce((a, c) => a + c.v, 0), 3);
+  });
+
+  test('keeps days of history for hourly and 4-hour charts', async () => {
+    const hourly = await candles('SOL?interval=1h&limit=48');
+    expect(hourly.body.candles).toHaveLength(48);
+    const fourH = await candles('SOL?interval=4h&limit=12');
+    expect(fourH.body.candles).toHaveLength(12);
+    expect(fourH.body.candles.every((c) => c.t % (4 * 3_600_000) === 0)).toBe(true);
+  });
+
+  test('quotes candles at the instrument precision', async () => {
+    const { body } = await candles('DOGE?interval=15m&limit=20');
+    for (const c of body.candles) for (const p of [c.o, c.h, c.l, c.c]) {
+      expect(Math.round(p * 1e5) / 1e5).toBeCloseTo(p, 10);
+    }
+  });
+
+  test('defaults to 100 one-minute candles', async () => {
+    const { body } = await candles('AAPL');
+    expect(body.interval).toBe('1m');
+    expect(body.candles).toHaveLength(100);
+  });
+
+  test('rejects unknown symbols, intervals and out-of-range limits', async () => {
+    expect((await candles('NOPE')).status).toBe(404);
+    expect(await candles('BTC?interval=2m')).toMatchObject({ status: 400, body: { code: 'invalid_interval' } });
+    for (const limit of ['0', '301', '1.5', 'x']) {
+      expect(await candles(`BTC?limit=${limit}`)).toMatchObject({ status: 400, body: { code: 'invalid_limit' } });
+    }
+    expect((await candles('%E0%A4%A')).status).toBe(400);
+  });
+});

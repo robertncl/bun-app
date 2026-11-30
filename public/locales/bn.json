@@ -68,11 +68,7 @@
   "side.close": "বন্ধ",
 
   "chart.loading": "বাজার লোড হচ্ছে…",
-  "chart.aria": "শেষ {count}টি টিকে {symbol}-এর দাম, {from} থেকে {to}",
-  "chart.open": "ওপেন {price}",
   "chart.today": "আজ {change} ({pct})",
-  "chart.live": "লাইভ · শেষ {count}টি টিক",
-  "chart.now": "এখন",
 
   "stat.notional": "নোশনাল",
   "stat.marginPerContract": "মার্জিন / কন্ট্রাক্ট",
@@ -189,5 +185,17 @@
   "error.invalid_step": "পরিমাণ অবশ্যই {step}-এর ধনাত্মক গুণিতক হতে হবে।",
   "ticket.lotSize": "ভগ্নাংশ চলবে, {step} {symbol} ধাপে।",
   "ticket.pctBuy": "উপলব্ধ নগদের {pct} ব্যবহার করুন",
-  "ticket.pctSell": "আপনার {symbol}-এর {pct} বিক্রি করুন"
+  "ticket.pctSell": "আপনার {symbol}-এর {pct} বিক্রি করুন",
+
+  "chart.interval": "ক্যান্ডেলের সময়সীমা",
+  "chart.tf.1m": "১মি",
+  "chart.tf.5m": "৫মি",
+  "chart.tf.15m": "১৫মি",
+  "chart.tf.1h": "১ঘ",
+  "chart.tf.4h": "৪ঘ",
+  "chart.candleAria": "{symbol}-এর {interval} ক্যান্ডেলস্টিক চার্ট। সর্বশেষ ক্যান্ডেল: ওপেন {open}, হাই {high}, লো {low}, ক্লোজ {close}।",
+  "chart.candlesCaption": {"one": "{count}টি ক্যান্ডেল · {interval}", "other": "{count}টি ক্যান্ডেল · {interval}"},
+
+  "error.invalid_interval": "অসমর্থিত ক্যান্ডেল সময়সীমা।",
+  "error.invalid_limit": "অনুরোধ করা ক্যান্ডেলের সংখ্যা সীমার বাইরে।"
 }

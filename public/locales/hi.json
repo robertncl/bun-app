@@ -68,11 +68,7 @@
   "side.close": "बंद",
 
   "chart.loading": "बाज़ार लोड हो रहे हैं…",
-  "chart.aria": "पिछले {count} टिक में {symbol} की कीमत, {from} से {to} तक",
-  "chart.open": "ओपन {price}",
   "chart.today": "आज {change} ({pct})",
-  "chart.live": "लाइव · पिछले {count} टिक",
-  "chart.now": "अभी",
 
   "stat.notional": "नोशनल",
   "stat.marginPerContract": "मार्जिन / कॉन्ट्रैक्ट",
@@ -189,5 +185,17 @@
   "error.invalid_step": "मात्रा {step} का धनात्मक गुणज होनी चाहिए।",
   "ticket.lotSize": "आंशिक मात्रा मान्य है, {step} {symbol} के चरणों में।",
   "ticket.pctBuy": "उपलब्ध नकद का {pct} उपयोग करें",
-  "ticket.pctSell": "अपने {symbol} का {pct} बेचें"
+  "ticket.pctSell": "अपने {symbol} का {pct} बेचें",
+
+  "chart.interval": "कैंडल अंतराल",
+  "chart.tf.1m": "1मि",
+  "chart.tf.5m": "5मि",
+  "chart.tf.15m": "15मि",
+  "chart.tf.1h": "1घं",
+  "chart.tf.4h": "4घं",
+  "chart.candleAria": "{symbol} {interval} कैंडलस्टिक चार्ट। नवीनतम कैंडल: ओपन {open}, हाई {high}, लो {low}, क्लोज़ {close}।",
+  "chart.candlesCaption": {"one": "{count} कैंडल · {interval}", "other": "{count} कैंडल · {interval}"},
+
+  "error.invalid_interval": "असमर्थित कैंडल अंतराल।",
+  "error.invalid_limit": "अनुरोधित कैंडल की संख्या सीमा से बाहर है।"
 }

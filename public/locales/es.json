@@ -68,11 +68,7 @@
   "side.close": "Cerrar",
 
   "chart.loading": "Cargando mercados…",
-  "chart.aria": "Precio de {symbol} en los últimos {count} ticks, de {from} a {to}",
-  "chart.open": "Apertura {price}",
   "chart.today": "{change} ({pct}) hoy",
-  "chart.live": "En vivo · últimos {count} ticks",
-  "chart.now": "Ahora",
 
   "stat.notional": "Nocional",
   "stat.marginPerContract": "Margen / contrato",
@@ -189,5 +185,17 @@
   "error.invalid_step": "La cantidad debe ser un múltiplo positivo de {step}.",
   "ticket.lotSize": "Se permiten fracciones, en pasos de {step} {symbol}.",
   "ticket.pctBuy": "Usar el {pct} del efectivo disponible",
-  "ticket.pctSell": "Vender el {pct} de tus {symbol}"
+  "ticket.pctSell": "Vender el {pct} de tus {symbol}",
+
+  "chart.interval": "Intervalo de velas",
+  "chart.tf.1m": "1 min",
+  "chart.tf.5m": "5 min",
+  "chart.tf.15m": "15 min",
+  "chart.tf.1h": "1 h",
+  "chart.tf.4h": "4 h",
+  "chart.candleAria": "Gráfico de velas de {symbol} ({interval}). Última vela: apertura {open}, máximo {high}, mínimo {low}, cierre {close}.",
+  "chart.candlesCaption": {"one": "{count} vela · {interval}", "other": "{count} velas · {interval}"},
+
+  "error.invalid_interval": "Intervalo de velas no admitido.",
+  "error.invalid_limit": "Número de velas solicitado fuera de rango."
 }

@@ -68,11 +68,7 @@
   "side.close": "Clôture",
 
   "chart.loading": "Chargement des marchés…",
-  "chart.aria": "Prix de {symbol} sur les {count} derniers ticks, de {from} à {to}",
-  "chart.open": "Ouverture {price}",
   "chart.today": "{change} ({pct}) aujourd’hui",
-  "chart.live": "En direct · {count} derniers ticks",
-  "chart.now": "Maintenant",
 
   "stat.notional": "Notionnel",
   "stat.marginPerContract": "Marge / contrat",
@@ -189,5 +185,17 @@
   "error.invalid_step": "La quantité doit être un multiple positif de {step}.",
   "ticket.lotSize": "Fractions acceptées, par pas de {step} {symbol}.",
   "ticket.pctBuy": "Utiliser {pct} des liquidités disponibles",
-  "ticket.pctSell": "Vendre {pct} de vos {symbol}"
+  "ticket.pctSell": "Vendre {pct} de vos {symbol}",
+
+  "chart.interval": "Unité de temps des bougies",
+  "chart.tf.1m": "1 min",
+  "chart.tf.5m": "5 min",
+  "chart.tf.15m": "15 min",
+  "chart.tf.1h": "1 h",
+  "chart.tf.4h": "4 h",
+  "chart.candleAria": "Graphique en bougies de {symbol} ({interval}). Dernière bougie : ouverture {open}, plus haut {high}, plus bas {low}, clôture {close}.",
+  "chart.candlesCaption": {"one": "{count} bougie · {interval}", "many": "{count} de bougies · {interval}", "other": "{count} bougies · {interval}"},
+
+  "error.invalid_interval": "Unité de temps non prise en charge.",
+  "error.invalid_limit": "Nombre de bougies demandé hors limites."
 }

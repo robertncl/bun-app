@@ -68,11 +68,7 @@
   "side.close": "Encerrar",
 
   "chart.loading": "Carregando mercados…",
-  "chart.aria": "Preço de {symbol} nos últimos {count} ticks, de {from} a {to}",
-  "chart.open": "Abertura {price}",
   "chart.today": "{change} ({pct}) hoje",
-  "chart.live": "Ao vivo · últimos {count} ticks",
-  "chart.now": "Agora",
 
   "stat.notional": "Nocional",
   "stat.marginPerContract": "Margem / contrato",
@@ -189,5 +185,17 @@
   "error.invalid_step": "A quantidade deve ser um múltiplo positivo de {step}.",
   "ticket.lotSize": "Frações permitidas, em passos de {step} {symbol}.",
   "ticket.pctBuy": "Usar {pct} do caixa disponível",
-  "ticket.pctSell": "Vender {pct} dos seus {symbol}"
+  "ticket.pctSell": "Vender {pct} dos seus {symbol}",
+
+  "chart.interval": "Tempo gráfico",
+  "chart.tf.1m": "1 min",
+  "chart.tf.5m": "5 min",
+  "chart.tf.15m": "15 min",
+  "chart.tf.1h": "1 h",
+  "chart.tf.4h": "4 h",
+  "chart.candleAria": "Gráfico de candles de {symbol} ({interval}). Último candle: abertura {open}, máxima {high}, mínima {low}, fechamento {close}.",
+  "chart.candlesCaption": {"one": "{count} candle · {interval}", "many": "{count} de candles · {interval}", "other": "{count} candles · {interval}"},
+
+  "error.invalid_interval": "Tempo gráfico não suportado.",
+  "error.invalid_limit": "Quantidade de candles solicitada fora do intervalo."
 }

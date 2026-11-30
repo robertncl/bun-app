@@ -10,7 +10,8 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
 
 ## Features
 
-- **Live market** — 42 instruments whose prices random-walk every 2 seconds, each with
+- **Live market** — 42 instruments whose prices random-walk every 2 seconds at realistic
+  daily volatility (BTC ≈ 3.5%/day, AAPL ≈ 1.2%/day), each with
   day open/high/low, volume and a rolling price history, across four asset classes:
   - **Stocks** (12 equities) — traded spot in whole shares.
   - **Crypto** (11 coins: BTC, ETH, SOL, BNB, XRP, DOGE, ADA, AVAX, LINK, DOT, LTC) — traded
@@ -28,7 +29,9 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   price × multiplier and only a fraction is locked as margin. Positions can be opened,
   added to, partially closed, fully closed, or flipped from one side to the other.
 - **Trading dashboard** — asset-class tabs, a searchable market list with live
-  sparklines, a price chart for the selected symbol, and a ticket that adapts to the
+  sparklines, a **candlestick chart** for the selected symbol (1m / 5m / 15m / 1h / 4h,
+  with volume; rising candles hollow, falling solid, so direction never relies on colour;
+  three days of history, interval remembered per browser), and a ticket that adapts to the
   instrument: buy/sell with an estimated cost for spot, or long/short with margin and
   notional for futures.
 - **Paper portfolio** — a single account seeded with **$100,000**. Tracks cash, spot
@@ -79,6 +82,7 @@ The server starts on http://localhost:3000.
 | GET    | `/api/health`          | Liveness probe — `{ "status": "ok" }`.                   |
 | GET    | `/api/stocks`          | Spot instruments (equities, crypto, commodities) with price, change and sparkline. |
 | GET    | `/api/stocks/:symbol`  | One instrument with full price `history` (case-insensitive). |
+| GET    | `/api/candles/:symbol` | OHLCV candles, oldest first. `interval` = `1m` (default) / `5m` / `15m` / `1h` / `4h`; `limit` 1–300 (default 100). |
 | GET    | `/api/futures`         | Futures contracts with `multiplier`, `marginRate`, `leverage`, `notional` and `marginPerContract`. |
 | GET    | `/api/portfolio`       | Cash, holdings, futures positions, margin used, equity and realized/unrealized P&L. |
 | GET    | `/api/orders`          | Executed orders (spot and futures), newest first.       |

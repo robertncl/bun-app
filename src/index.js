@@ -46,8 +46,10 @@ function withSecurityHeaders(res) {
 // Market definition
 //
 // This is a simulated market: prices random-walk on a fixed interval so the
-// platform feels live without any external data feed. Each instrument has a
-// per-tick volatility that shapes how aggressively its price moves.
+// platform feels live without any external data feed. Each instrument's
+// `volatility` is its daily volatility (BTC 3.5%, AAPL 1.2%); every 2-second
+// tick moves the price by a slice of it sized so a day of ticks adds up to
+// that figure.
 //
 // Two families of instrument trade here:
 //   • spot     — equities, crypto and commodities. Bought/sold outright and
@@ -155,6 +157,12 @@ const INSTRUMENTS = buildInstruments();
 
 const HISTORY_LEN = 60;       // price points retained per instrument
 const TICK_MS = 2000;         // how often prices move
+const TICKS_PER_DAY = (24 * 60 * 60 * 1000) / TICK_MS;
+
+// Half-width of the uniform move for a period that is `fraction` of a day.
+// Uniform(-w, w) has standard deviation w/√3, and variance adds up over
+// independent steps, so w = vol · √(3 · fraction).
+const moveWidth = (dailyVol, fraction) => dailyVol * Math.sqrt(3 * fraction);
 const STARTING_CASH = 100_000;
 
 // ---------------------------------------------------------------------------
@@ -249,10 +257,14 @@ function tickVolume(q) {
 function initMarket() {
   for (const [symbol, def] of Object.entries(INSTRUMENTS)) {
     const prevClose = def.basePrice;
-    // Seed gentle noise around the base price so charts aren't empty on boot.
+    // Seed the last HISTORY_LEN ticks as the same walk the live ticker runs,
+    // so the sparkline doesn't jump when live ticks take over.
+    const w = moveWidth(def.volatility, 1 / TICKS_PER_DAY);
     const history = [];
+    let raw = prevClose;
     for (let i = 0; i < HISTORY_LEN; i++) {
-      history.push(roundTo(prevClose * (1 + rand(-0.5, 0.5) * def.volatility), def.priceDecimals));
+      raw *= 1 + rand(-w, w);
+      history.push(roundTo(raw, def.priceDecimals));
     }
     const price = history[history.length - 1];
     const q = {
@@ -267,6 +279,7 @@ function initMarket() {
       stepDecimals: def.stepDecimals,
       priceDecimals: def.priceDecimals,
       price,
+      raw,                    // unrounded price; small moves accumulate here
       open: history[0],
       prevClose,
       dayHigh: Math.max(price, prevClose),
@@ -282,23 +295,100 @@ function initMarket() {
       q.underlying = def.underlying;
       q.expiry = def.expiry;
     }
+    q.candles = seedCandles(q);
     market[symbol] = q;
     refreshChange(q);
   }
 }
 
+// ---------------------------------------------------------------------------
+// Candles
+//
+// Every instrument keeps CANDLE_KEEP one-minute OHLCV candles; coarser
+// intervals are aggregated from them on request. History before boot is
+// synthetic: a walk *backwards* from the opening price that mean-reverts to
+// it, so three days of history stays in a plausible band (the live 2-second
+// random walk compounded over three days would not). Live ticks then extend
+// the current minute.
+// ---------------------------------------------------------------------------
+const MINUTE = 60_000;
+const CANDLE_KEEP = 3 * 24 * 60;
+const INTERVALS = { "1m": MINUTE, "5m": 5 * MINUTE, "15m": 15 * MINUTE, "1h": 60 * MINUTE, "4h": 240 * MINUTE };
+const MAX_CANDLES = 300;
+
+function seedCandles(q) {
+  const now = Math.floor(Date.now() / MINUTE) * MINUTE;
+  // Same per-minute size as a minute of live ticks, so seeded and live
+  // candles look alike.
+  const sigma = moveWidth(q.volatility, 1 / (24 * 60));
+  const minuteVol = () => tickVolume(q) * 30; // 30 ticks a minute
+  const candles = new Array(CANDLE_KEEP);
+  let close = q.raw;
+  for (let i = CANDLE_KEEP - 1; i >= 0; i--) {
+    // Step back one minute: this candle's open is the previous candle's close.
+    const open = Math.max(10 ** -q.priceDecimals, close * (1 + rand(-sigma, sigma)));
+    const hi = Math.max(open, close) * (1 + rand(0, sigma / 2));
+    const lo = Math.min(open, close) * (1 - rand(0, sigma / 2));
+    candles[i] = {
+      t: now - (CANDLE_KEEP - 1 - i) * MINUTE,
+      o: roundPrice(q, open), h: roundPrice(q, hi), l: roundPrice(q, lo), c: roundPrice(q, close),
+      v: roundQty(q, minuteVol()),
+    };
+    close = open;
+  }
+  return candles;
+}
+
+function updateCandle(q, vol) {
+  const t = Math.floor(Date.now() / MINUTE) * MINUTE;
+  let last = q.candles[q.candles.length - 1];
+  if (last.t < t) {
+    last = { t, o: last.c, h: Math.max(last.c, q.price), l: Math.min(last.c, q.price), c: q.price, v: 0 };
+    q.candles.push(last);
+    if (q.candles.length > CANDLE_KEEP) q.candles.shift();
+  }
+  last.h = Math.max(last.h, q.price);
+  last.l = Math.min(last.l, q.price);
+  last.c = q.price;
+  last.v = roundQty(q, last.v + vol);
+}
+
+// The newest `limit` candles of `interval`, built from the 1-minute series by
+// bucketing on the interval boundary (so 1h candles start on the hour).
+function aggregateCandles(q, intervalMs, limit) {
+  const out = [];
+  for (let i = q.candles.length - 1; i >= 0; i--) {
+    const c = q.candles[i];
+    const t = Math.floor(c.t / intervalMs) * intervalMs;
+    const cur = out[out.length - 1];
+    if (cur && cur.t === t) {
+      // Walking backwards: this candle is earlier, so it sets the open.
+      cur.o = c.o;
+      cur.h = Math.max(cur.h, c.h);
+      cur.l = Math.min(cur.l, c.l);
+      cur.v += c.v;
+    } else {
+      if (out.length === limit) break;
+      out.push({ t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v });
+    }
+  }
+  for (const c of out) c.v = roundQty(q, c.v);
+  return out.reverse();
+}
+
 function tickMarket() {
   for (const q of Object.values(market)) {
-    const drift = rand(-q.volatility, q.volatility);
-    const floor = 10 ** -q.priceDecimals;
-    const next = Math.max(floor, q.price * (1 + drift));
-    q.price = roundPrice(q, next);
+    const w = moveWidth(q.volatility, 1 / TICKS_PER_DAY);
+    q.raw = Math.max(10 ** -q.priceDecimals, q.raw * (1 + rand(-w, w)));
+    const vol = tickVolume(q);
+    q.price = roundPrice(q, q.raw);
     q.dayHigh = Math.max(q.dayHigh, q.price);
     q.dayLow = Math.min(q.dayLow, q.price);
-    q.volume = roundQty(q, q.volume + tickVolume(q));
+    q.volume = roundQty(q, q.volume + vol);
     q.history.push(q.price);
     if (q.history.length > HISTORY_LEN) q.history.shift();
     q.updatedAt = Date.now();
+    updateCandle(q, vol);
     refreshChange(q);
   }
 }
@@ -709,6 +799,26 @@ async function handleRequest(req) {
       }
       if (Object.hasOwn(market, symbol)) return json(publicQuote(market[symbol], true));
       return json({ error: "Symbol not found" }, 404);
+    }
+
+    if (pathname.startsWith("/api/candles/") && req.method === "GET") {
+      let symbol;
+      try {
+        symbol = decodeURIComponent(pathname.slice("/api/candles/".length)).toUpperCase();
+      } catch {
+        return json({ error: "Malformed symbol" }, 400);
+      }
+      if (!Object.hasOwn(market, symbol)) return json({ error: "Symbol not found" }, 404);
+      const interval = url.searchParams.get("interval") || "1m";
+      if (!Object.hasOwn(INTERVALS, interval)) {
+        return json({ error: "Interval must be one of " + Object.keys(INTERVALS).join(", "), code: "invalid_interval" }, 400);
+      }
+      const limitParam = url.searchParams.get("limit");
+      const limit = limitParam === null ? 100 : Number(limitParam);
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CANDLES) {
+        return json({ error: `Limit must be a whole number from 1 to ${MAX_CANDLES}`, code: "invalid_limit" }, 400);
+      }
+      return json({ symbol, interval, candles: aggregateCandles(market[symbol], INTERVALS[interval], limit) });
     }
 
     if (pathname === "/api/portfolio" && req.method === "GET") {

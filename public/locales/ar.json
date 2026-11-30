@@ -75,11 +75,7 @@
   "side.close": "إغلاق",
 
   "chart.loading": "جارٍ تحميل الأسواق…",
-  "chart.aria": "سعر {symbol} خلال آخر {count} تحديثًا، من {from} إلى {to}",
-  "chart.open": "الافتتاح {price}",
   "chart.today": "{change} ({pct}) اليوم",
-  "chart.live": "مباشر · آخر {count} تحديثًا",
-  "chart.now": "الآن",
 
   "stat.notional": "القيمة الاسمية",
   "stat.marginPerContract": "الهامش / العقد",
@@ -224,5 +220,17 @@
   "error.invalid_step": "يجب أن تكون الكمية مضاعفًا موجبًا لـ {step}.",
   "ticket.lotSize": "يُسمح بالكسور، بخطوات قدرها {step} {symbol}.",
   "ticket.pctBuy": "استخدم {pct} من النقد المتاح",
-  "ticket.pctSell": "بيع {pct} من {symbol} لديك"
+  "ticket.pctSell": "بيع {pct} من {symbol} لديك",
+
+  "chart.interval": "الإطار الزمني للشموع",
+  "chart.tf.1m": "1د",
+  "chart.tf.5m": "5د",
+  "chart.tf.15m": "15د",
+  "chart.tf.1h": "1س",
+  "chart.tf.4h": "4س",
+  "chart.candleAria": "مخطط شموع {symbol} ({interval}). آخر شمعة: الافتتاح {open}، الأعلى {high}، الأدنى {low}، الإغلاق {close}.",
+  "chart.candlesCaption": {"zero": "لا توجد شموع · {interval}", "one": "شمعة واحدة · {interval}", "two": "شمعتان · {interval}", "few": "{count} شموع · {interval}", "many": "{count} شمعة · {interval}", "other": "{count} شمعة · {interval}"},
+
+  "error.invalid_interval": "إطار زمني غير مدعوم للشموع.",
+  "error.invalid_limit": "عدد الشموع المطلوب خارج النطاق."
 }
