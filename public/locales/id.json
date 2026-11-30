@@ -249,5 +249,11 @@
   "error.invalid_price": "Masukkan harga di atas nol.",
   "error.stop_would_trigger": "Pasar sudah melewati harga stop tersebut.",
   "error.too_many_orders": "Terlalu banyak order terbuka. Batalkan beberapa dulu.",
-  "error.order_not_found": "Order itu sudah tidak terbuka."
+  "error.order_not_found": "Order itu sudah tidak terbuka.",
+
+  "ticket.fee": "Biaya · {liquidity} {rate}",
+  "fee.maker": "Maker",
+  "fee.taker": "Taker",
+  "summary.fees": "Biaya dibayar",
+  "orders.colFee": "Biaya"
 }

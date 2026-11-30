@@ -249,5 +249,11 @@
   "error.invalid_price": "Saisissez un prix supérieur à zéro.",
   "error.stop_would_trigger": "Le marché a déjà dépassé ce prix de déclenchement.",
   "error.too_many_orders": "Trop d’ordres ouverts. Annulez-en d’abord.",
-  "error.order_not_found": "Cet ordre n’est plus ouvert."
+  "error.order_not_found": "Cet ordre n’est plus ouvert.",
+
+  "ticket.fee": "Frais · {liquidity} {rate}",
+  "fee.maker": "Maker",
+  "fee.taker": "Taker",
+  "summary.fees": "Frais payés",
+  "orders.colFee": "Frais"
 }

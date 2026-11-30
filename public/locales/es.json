@@ -249,5 +249,11 @@
   "error.invalid_price": "Introduce un precio mayor que cero.",
   "error.stop_would_trigger": "El mercado ya ha superado ese precio de activación.",
   "error.too_many_orders": "Demasiadas órdenes abiertas. Cancela alguna primero.",
-  "error.order_not_found": "Esa orden ya no está abierta."
+  "error.order_not_found": "Esa orden ya no está abierta.",
+
+  "ticket.fee": "Comisión · {liquidity} {rate}",
+  "fee.maker": "Maker",
+  "fee.taker": "Taker",
+  "summary.fees": "Comisiones pagadas",
+  "orders.colFee": "Comisión"
 }

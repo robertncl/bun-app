@@ -249,5 +249,11 @@
   "error.invalid_price": "Informe um preço maior que zero.",
   "error.stop_would_trigger": "O mercado já passou desse preço de disparo.",
   "error.too_many_orders": "Muitas ordens abertas. Cancele algumas primeiro.",
-  "error.order_not_found": "Essa ordem não está mais aberta."
+  "error.order_not_found": "Essa ordem não está mais aberta.",
+
+  "ticket.fee": "Taxa · {liquidity} {rate}",
+  "fee.maker": "Maker",
+  "fee.taker": "Taker",
+  "summary.fees": "Taxas pagas",
+  "orders.colFee": "Taxa"
 }

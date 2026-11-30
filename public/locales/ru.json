@@ -249,5 +249,11 @@
   "error.invalid_price": "Введите цену больше нуля.",
   "error.stop_would_trigger": "Рынок уже прошёл эту стоп-цену.",
   "error.too_many_orders": "Слишком много активных заявок. Сначала отмените часть.",
-  "error.order_not_found": "Эта заявка уже не активна."
+  "error.order_not_found": "Эта заявка уже не активна.",
+
+  "ticket.fee": "Комиссия · {liquidity} {rate}",
+  "fee.maker": "Мейкер",
+  "fee.taker": "Тейкер",
+  "summary.fees": "Уплачено комиссий",
+  "orders.colFee": "Комиссия"
 }

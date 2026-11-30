@@ -249,5 +249,11 @@
   "error.invalid_price": "请输入大于零的价格。",
   "error.stop_would_trigger": "市场价格已越过该触发价。",
   "error.too_many_orders": "委托过多，请先撤销部分订单。",
-  "error.order_not_found": "该订单已不在委托中。"
+  "error.order_not_found": "该订单已不在委托中。",
+
+  "ticket.fee": "手续费 · {liquidity} {rate}",
+  "fee.maker": "挂单",
+  "fee.taker": "吃单",
+  "summary.fees": "已付手续费",
+  "orders.colFee": "手续费"
 }

@@ -249,5 +249,11 @@
   "error.invalid_price": "शून्य से अधिक मूल्य दर्ज करें।",
   "error.stop_would_trigger": "बाज़ार पहले ही उस स्टॉप मूल्य को पार कर चुका है।",
   "error.too_many_orders": "बहुत अधिक खुले ऑर्डर हैं। पहले कुछ रद्द करें।",
-  "error.order_not_found": "वह ऑर्डर अब खुला नहीं है।"
+  "error.order_not_found": "वह ऑर्डर अब खुला नहीं है।",
+
+  "ticket.fee": "शुल्क · {liquidity} {rate}",
+  "fee.maker": "मेकर",
+  "fee.taker": "टेकर",
+  "summary.fees": "चुकाया गया शुल्क",
+  "orders.colFee": "शुल्क"
 }

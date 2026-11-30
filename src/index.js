@@ -209,7 +209,8 @@ const portfolio = {
   startingCash: STARTING_CASH,
   holdings: {},               // symbol -> { shares, avgCost }            (spot, long-only)
   positions: {},              // symbol -> { net, entry, margin }         (futures; net<0 = short)
-  realizedPL: 0,              // combined spot + futures realized P&L
+  realizedPL: 0,              // combined spot + futures realized P&L (gross of fees)
+  feesPaid: 0,                // trading fees charged, in USD
 };
 const orders = [];            // executed orders, newest first
 let orderSeq = 1;
@@ -614,6 +615,7 @@ function portfolioView() {
     unrealizedPL: round2(marketValue - costBasis),
     unrealizedPLPct: costBasis > 0 ? round2(((marketValue - costBasis) / costBasis) * 100) : 0,
     realizedPL: round2(portfolio.realizedPL),
+    feesPaid: round2(portfolio.feesPaid),
     totalPL: round2(equity - portfolio.startingCash),
     totalPLPct: round2(((equity - portfolio.startingCash) / portfolio.startingCash) * 100),
     holdings,
@@ -649,6 +651,16 @@ function checkQuantity(q, quantity) {
 // every tick by matchOrders(): a limit fills at its own price, a triggered
 // stop at the touch.
 // ---------------------------------------------------------------------------
+// Trading fees, as a fraction of notional and charged in USD on every fill.
+// A taker removes liquidity (market orders, marketable limits, triggered
+// stops); a maker's resting limit order was waiting in the book when it
+// filled. The rates mirror a typical crypto exchange's entry tier.
+const FEES = {
+  spot: { maker: 0.0008, taker: 0.001 },
+  futures: { maker: 0.0002, taker: 0.0005 },
+};
+const fee = (notional, rate) => round2(notional * rate);
+
 const ORDER_TYPES = ["market", "limit", "stop"];
 const MAX_OPEN_ORDERS = 50;
 const openOrders = [];        // resting limit/stop orders, oldest first
@@ -665,6 +677,11 @@ const available = (q, h) => (h ? roundQty(q, h.shares - (h.reserved || 0)) : 0);
 // checked funds/units and released any reservation the order held.
 function fillSpot(q, side, qty, price, meta = {}) {
   const total = round2(price * qty);
+  const liquidity = meta.liquidity || "taker";
+  const feeRate = FEES.spot[liquidity];
+  const paid = fee(total, feeRate);
+  portfolio.cash = round2(portfolio.cash - paid);
+  portfolio.feesPaid = round2(portfolio.feesPaid + paid);
   if (side === "buy") {
     portfolio.cash = round2(portfolio.cash - total);
     const h = portfolio.holdings[q.symbol] || { shares: 0, avgCost: 0, reserved: 0 };
@@ -689,6 +706,9 @@ function fillSpot(q, side, qty, price, meta = {}) {
     quantity: qty,
     price,
     total,
+    fee: paid,
+    feeRate,
+    liquidity,
     status: "filled",
     ...(meta.limitPrice !== undefined && { limitPrice: meta.limitPrice }),
     ...(meta.stopPrice !== undefined && { stopPrice: meta.stopPrice }),
@@ -727,9 +747,10 @@ function placeOrder(req) {
   const touchPx = side === "buy" ? ask : bid;
 
   // Funds/units check for an order filling now at `px`.
+  const takerCost = (px) => round2(px * qty) + fee(round2(px * qty), FEES.spot.taker);
   const canFill = (px) =>
     side === "buy"
-      ? round2(px * qty) <= portfolio.cash ||
+      ? takerCost(px) <= portfolio.cash ||
         { error: "Insufficient funds", code: "insufficient_funds", status: 400 }
       : available(q, h) >= qty ||
         { error: "Insufficient shares", code: "insufficient_shares", status: 400 };
@@ -761,10 +782,12 @@ function placeOrder(req) {
     return { error: `At most ${MAX_OPEN_ORDERS} open orders`, code: "too_many_orders", status: 400 };
   }
 
-  // Rest the order, reserving what it will need.
+  // Rest the order, reserving what it will need — including the fee: a
+  // limit fills as maker, a stop triggers as taker.
   let reserved;
   if (side === "buy") {
-    reserved = round2(px * qty);
+    const notional = round2(px * qty);
+    reserved = round2(notional + fee(notional, FEES.spot[type === "limit" ? "maker" : "taker"]));
     if (reserved > portfolio.cash) return { error: "Insufficient funds", code: "insufficient_funds", status: 400 };
     portfolio.cash = round2(portfolio.cash - reserved);
   } else {
@@ -811,13 +834,14 @@ function matchOrders(q) {
     releaseReservation(o);
     const meta = { id: o.id, type: o.type, limitPrice: o.limitPrice, stopPrice: o.stopPrice };
     if (o.type === "limit") {
-      fillSpot(q, o.side, o.quantity, o.limitPrice, meta);
+      fillSpot(q, o.side, o.quantity, o.limitPrice, { ...meta, liquidity: "maker" });
       continue;
     }
     // Triggered stop: a market order now. A buy stop's fill can exceed what
     // it reserved at the stop price; if the account can't cover it, reject.
     const px = buy ? ask : bid;
-    if (buy && round2(px * o.quantity) > portfolio.cash) {
+    const notional = round2(px * o.quantity);
+    if (buy && notional + fee(notional, FEES.spot.taker) > portfolio.cash) {
       logOrder({ ...o, status: "rejected", reason: "insufficient_funds", reserved: undefined, timestamp: Date.now() });
       continue;
     }
@@ -899,11 +923,15 @@ function planFuturesOrder(q, sign, contracts) {
 
 function tradeFuture(q, sign, contracts, intent, dirLabel) {
   const plan = planFuturesOrder(q, sign, contracts);
-  if (plan.cashDelta < 0 && -plan.cashDelta > portfolio.cash + 1e-6) {
+  // Futures orders are market orders: taker fee on the traded notional.
+  const paid = fee(plan.mark * q.multiplier * contracts, FEES.futures.taker);
+  const cashDelta = plan.cashDelta - paid;
+  if (cashDelta < 0 && -cashDelta > portfolio.cash + 1e-6) {
     return { error: "Insufficient margin", code: "insufficient_margin", status: 400 };
   }
 
-  portfolio.cash = round2(portfolio.cash + plan.cashDelta);
+  portfolio.cash = round2(portfolio.cash + cashDelta);
+  portfolio.feesPaid = round2(portfolio.feesPaid + paid);
   portfolio.realizedPL = round2(portfolio.realizedPL + plan.realized);
   if (plan.final) {
     plan.final.entry = round2(plan.final.entry);
@@ -923,6 +951,9 @@ function tradeFuture(q, sign, contracts, intent, dirLabel) {
     price: round2(plan.mark),
     margin: round2(plan.openedMargin),
     realizedPL: round2(plan.realized),
+    fee: paid,
+    feeRate: FEES.futures.taker,
+    liquidity: "taker",
     multiplier: q.multiplier,
     timestamp: Date.now(),
   };
@@ -1104,6 +1135,10 @@ async function handleRequest(req) {
 
     if (pathname === "/api/orders/open" && req.method === "GET") {
       return json(openOrders.slice().reverse());
+    }
+
+    if (pathname === "/api/fees" && req.method === "GET") {
+      return json(FEES);
     }
 
     if (pathname === "/api/fx" && req.method === "GET") {

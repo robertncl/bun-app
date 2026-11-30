@@ -46,6 +46,11 @@ let triggerPx = 0;
 let triggerFor = "";
 let openOrders = [];
 let prevOpenIds = null;    // ids open at the previous poll, to notice fills
+// Fee schedule from /api/fees (fractions of notional); the fallback only
+// covers a failed fetch, the server stays the source of truth.
+let FEES = { spot: { maker: 0.0008, taker: 0.001 }, futures: { maker: 0.0002, taker: 0.0005 } };
+const LIQ_LABEL = { maker: "fee.maker", taker: "fee.taker" };
+const feeRateText = (r) => fmt.pct(r * 100, { digits: 2, signed: false });
 const BOOK_LEVELS = 8;     // levels shown per side
 
 // --- formatting helpers ---------------------------------------------------
@@ -263,7 +268,8 @@ function renderHeader() {
     ${stat("summary.spot", fmt.money(portfolio.marketValue))}
     ${stat("summary.margin", fmt.money(portfolio.marginUsed))}
     ${stat("summary.openPL", fmt.money(openPL, { signed: true }), plClass(openPL))}
-    ${stat("summary.realizedPL", fmt.money(portfolio.realizedPL, { signed: true }), plClass(portfolio.realizedPL))}`;
+    ${stat("summary.realizedPL", fmt.money(portfolio.realizedPL, { signed: true }), plClass(portfolio.realizedPL))}
+    ${portfolio.feesPaid > 0 ? stat("summary.fees", fmt.money(portfolio.feesPaid)) : ""}`;
   fitStatValues($("trade"));
   renderFooter();
 }
@@ -474,7 +480,7 @@ function maxQty(s) {
   if (isFuture(s)) return Math.floor(portfolio.cash / s.marginPerContract);
   // Units already promised to resting sell orders aren't sellable again.
   if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.available || 0;
-  return floorToStep(s, portfolio.cash / (s.ask || s.price));
+  return floorToStep(s, portfolio.cash / ((s.ask || s.price) * (1 + FEES.spot.taker)));
 }
 
 const ticketId = () => [selected, side, orderType, i18n.locale, i18n.currency].join("|");
@@ -596,6 +602,8 @@ function updateTicket() {
     est.innerHTML =
       row("ticket.notional", fmt.money(notional)) +
       `<div><dt>${th("ticket.marginLocked")}</dt><dd class="bt-strong">${fmt.money(margin)}</dd></div>` +
+      row("ticket.fee", fmt.money(notional * FEES.futures.taker), "", {
+        liquidity: t("fee.taker"), rate: feeRateText(FEES.futures.taker) }) +
       row("ticket.leverage", lev(s.leverage)) +
       perMove;
 
@@ -613,15 +621,22 @@ function updateTicket() {
     // Market orders cross the spread: a buy pays the ask, a sell gets the bid.
     // Limit and stop orders are estimated at their own price.
     const fill = type === "market" ? (side === "buy" ? s.ask : s.bid) : triggerPx;
-    const total = qty * fill;
+    // A limit that would rest fills as maker; anything crossing the book
+    // (market, marketable limit, triggered stop) pays the taker rate.
+    const rests = type === "limit" && (side === "buy" ? fill < s.ask : fill > s.bid);
+    const liquidity = rests ? "maker" : "taker";
+    const notional = qty * fill;
+    const feeAmt = notional * FEES.spot[liquidity];
+    const total = side === "buy" ? notional + feeAmt : notional - feeAmt;
     const holding = portfolio?.holdings?.find((h) => h.symbol === s.symbol);
     const after = cash - total;
+    const feeRow = row("ticket.fee", fmt.money(feeAmt), "", { liquidity: t(LIQ_LABEL[liquidity]), rate: feeRateText(FEES.spot[liquidity]) });
     const priceRow = type === "market"
       ? row(side === "buy" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, fill, { withSymbol: true }))
       : row(type === "limit" ? "ticket.limitPrice" : "ticket.stopPrice", usdPrice(s, fill), "", { currency: BASE_CURRENCY });
     const holdRow = type === "market" ? "" : row("ticket.onHold",
       side === "buy" ? fmt.money(total) : th("ticket.holdQty", { count: qtyText(s, qty), symbol: s.symbol }));
-    est.innerHTML = priceRow + holdRow + (side === "buy"
+    est.innerHTML = priceRow + holdRow + feeRow + (side === "buy"
       ? `<div><dt>${th("ticket.estCost")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
         row("ticket.cashAfter", `<span class="${after < 0 ? "down" : ""}">${fmt.money(after)}</span>`, "bt-rule")
       : `<div><dt>${th("ticket.estProceeds")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
@@ -907,6 +922,8 @@ function orderRow(o) {
     <td class="mn-table__num">${qtyText(stocks[o.symbol], q)}</td>
     <td class="mn-table__num">${o.price === undefined ? "—" : quote(stocks[o.symbol] || { kind: o.kind }, o.price)}</td>
     <td class="mn-table__num">${total}</td>
+    <td class="mn-table__num">${o.fee === undefined ? "—"
+      : `${fmt.money(o.fee)}<span class="bt-row-name">${th(LIQ_LABEL[o.liquidity])}</span>`}</td>
     <td>${status}</td>
   </tr>`;
 }
@@ -921,7 +938,8 @@ function renderOrders() {
     <thead><tr>
       <th scope="col">${th("orders.colTime")}</th><th scope="col">${th("orders.colOrder")}</th>
       <th scope="col" class="mn-table__num">${th("orders.colQty")}</th><th scope="col" class="mn-table__num">${th("orders.colFill")}</th>
-      <th scope="col" class="mn-table__num">${th("orders.colTotal")}</th><th scope="col">${th("orders.colStatus")}</th>
+      <th scope="col" class="mn-table__num">${th("orders.colTotal")}</th>
+      <th scope="col" class="mn-table__num">${th("orders.colFee")}</th><th scope="col">${th("orders.colStatus")}</th>
     </tr></thead>
     <tbody>${orders.slice(0, 25).map(orderRow).join("")}</tbody>
   </table></div>`;
@@ -983,6 +1001,11 @@ async function refresh() {
 
 async function init() {
   await initI18n();
+  try {
+    FEES = await fetch("/api/fees").then((r) => r.json());
+  } catch (err) {
+    console.error("fee schedule unavailable, using defaults:", err);
+  }
   applyStaticText();
   renderPrefs();
   renderTabs();
