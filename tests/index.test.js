@@ -890,3 +890,105 @@ describe('Trading fees', () => {
     expect(close.order.fee).toBeGreaterThan(0);
   });
 });
+
+describe('Perpetual futures', () => {
+  const post = (path, body) => api(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  const openPerp = (body) => post('/api/perps/orders', body);
+  const closePerp = (body) => post('/api/perps/close', body);
+  const portfolio = () => api('/api/portfolio').then((r) => r.json());
+  const perp = async (symbol) => (await (await api('/api/perps')).json()).find((p) => p.symbol === symbol);
+
+  test('lists BTC/ETH/SOL/DOGE perps priced off their spot index', async () => {
+    const perps = await (await api('/api/perps')).json();
+    expect(perps.map((p) => p.symbol).sort()).toEqual(['BTC-PERP', 'DOGE-PERP', 'ETH-PERP', 'SOL-PERP']);
+    for (const p of perps) {
+      expect(p).toMatchObject({ kind: 'perp', assetClass: 'perp', maxLeverage: 50, maintenanceMarginRate: 0.005 });
+      expect(Math.abs(p.markPrice / p.indexPrice - 1)).toBeLessThanOrEqual(0.0021);
+      expect(Math.abs(p.fundingRate)).toBeLessThanOrEqual(0.0005);
+      expect(p.nextFundingTime % 3_600_000).toBe(0);
+    }
+    // Perps aren't spot instruments.
+    expect((await (await api('/api/stocks')).json()).some((q) => q.kind === 'perp')).toBe(false);
+    expect((await postOrder({ symbol: 'BTC-PERP', side: 'buy', quantity: 1 })).status).toBe(400);
+  });
+
+  test('opening locks notional ÷ leverage plus the fee, with a liquidation price', async () => {
+    const before = await portfolio();
+    const { status, body } = await openPerp({ symbol: 'ETH-PERP', direction: 'long', quantity: 0.5, leverage: 10 });
+    expect(status).toBe(200);
+    const { order, portfolio: after } = body;
+    expect(order).toMatchObject({ kind: 'perp', action: 'open', direction: 'long', quantity: 0.5, leverage: 10 });
+    expect(order.margin).toBeCloseTo((order.price * 0.5) / 10, 2);
+    expect(order.fee).toBeCloseTo(order.price * 0.5 * 0.0005, 2);
+    expect(after.cash).toBeCloseTo(before.cash - order.margin - order.fee, 2);
+    const pos = after.perpPositions.find((p) => p.symbol === 'ETH-PERP');
+    expect(pos).toMatchObject({ direction: 'long', quantity: 0.5, leverage: 10 });
+    // Long at 10×: liquidated ~9.5% below entry (10% margin − 0.5% maintenance).
+    expect(pos.liquidationPrice / pos.entry).toBeCloseTo((1 - 0.1) / (1 - 0.005), 3);
+  });
+
+  test('adding keeps the position leverage; asking for another is refused', async () => {
+    const add = await openPerp({ symbol: 'ETH-PERP', direction: 'long', quantity: 0.1 });
+    expect(add.body.order.leverage).toBe(10);
+    const mismatch = await openPerp({ symbol: 'ETH-PERP', direction: 'long', quantity: 0.1, leverage: 20 });
+    expect(mismatch.body).toMatchObject({ code: 'leverage_mismatch', leverage: 10 });
+  });
+
+  test('closing realizes P&L and releases the margin', async () => {
+    const before = await portfolio();
+    const pos = before.perpPositions.find((p) => p.symbol === 'ETH-PERP');
+    const { body } = await closePerp({ symbol: 'ETH-PERP' });
+    expect(body.order).toMatchObject({ action: 'close', direction: 'long', quantity: pos.quantity });
+    expect(body.portfolio.perpPositions.find((p) => p.symbol === 'ETH-PERP')).toBeUndefined();
+    expect(body.portfolio.cash).toBeCloseTo(before.cash + pos.margin + body.order.realizedPL - body.order.fee, 1);
+  });
+
+  test('an opposite order larger than the position flips it', async () => {
+    await openPerp({ symbol: 'SOL-PERP', direction: 'long', quantity: 1, leverage: 5 });
+    const { body } = await openPerp({ symbol: 'SOL-PERP', direction: 'short', quantity: 3, leverage: 5 });
+    const pos = body.portfolio.perpPositions.find((p) => p.symbol === 'SOL-PERP');
+    expect(pos).toMatchObject({ direction: 'short', quantity: 2, leverage: 5 });
+    await closePerp({ symbol: 'SOL-PERP' });
+  });
+
+  test('a position is liquidated when the mark crosses its liquidation price', async () => {
+    const { body } = await openPerp({ symbol: 'DOGE-PERP', direction: 'short', quantity: 1000, leverage: 50 });
+    const pos = body.portfolio.perpPositions.find((p) => p.symbol === 'DOGE-PERP');
+    // Short at 50×: liquidated ~1.5% above entry.
+    expect(pos.liquidationPrice).toBeGreaterThan(pos.entry);
+    testing.setPrice('DOGE-PERP', pos.liquidationPrice * 1.001);
+    testing.checkLiquidation('DOGE-PERP');
+    const after = await portfolio();
+    expect(after.perpPositions.find((p) => p.symbol === 'DOGE-PERP')).toBeUndefined();
+    const liq = (await (await api('/api/orders')).json()).find((o) => o.symbol === 'DOGE-PERP' && o.action === 'liquidation');
+    expect(liq).toMatchObject({ direction: 'short', quantity: 1000, realizedPL: -pos.margin });
+  });
+
+  test('hourly funding: longs pay shorts when the perp trades above its index', async () => {
+    const { body } = await openPerp({ symbol: 'BTC-PERP', direction: 'long', quantity: 0.01, leverage: 3 });
+    expect(body.portfolio.perpPositions).toHaveLength(1);
+    testing.setPremium('BTC-PERP', 0.002);
+    const { fundingRate, markPrice } = await perp('BTC-PERP');
+    expect(fundingRate).toBeGreaterThan(0);
+    const before = await portfolio();
+    testing.settleFunding();
+    const after = await portfolio();
+    const paid = Math.round(0.01 * markPrice * fundingRate * 100) / 100;
+    expect(after.cash).toBeCloseTo(before.cash - paid, 2);
+    expect(after.fundingPL).toBeCloseTo(before.fundingPL - paid, 2);
+    expect(after.perpPositions[0].funding).toBeCloseTo(-paid, 2);
+    await closePerp({ symbol: 'BTC-PERP' });
+  });
+
+  test('validates contract, direction, quantity and leverage', async () => {
+    expect((await openPerp({ symbol: 'NOPE', direction: 'long', quantity: 1 })).body).toMatchObject({ code: 'unknown_contract' });
+    expect((await openPerp({ symbol: 'BTC-PERP', direction: 'up', quantity: 1 })).body).toMatchObject({ code: 'invalid_direction' });
+    expect((await openPerp({ symbol: 'BTC-PERP', direction: 'long', quantity: 0.000015 })).body).toMatchObject({ code: 'invalid_step' });
+    for (const leverage of [0, 51, 2.5, 'x']) {
+      expect((await openPerp({ symbol: 'BTC-PERP', direction: 'long', quantity: 0.001, leverage })).body).toMatchObject({ code: 'invalid_leverage' });
+    }
+    expect((await closePerp({ symbol: 'BTC-PERP' })).body).toMatchObject({ code: 'no_position' });
+  });
+});

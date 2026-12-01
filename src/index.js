@@ -113,6 +113,23 @@ const FUTURES = {
   NQ: { name: "E-mini Nasdaq 100",  sector: "Index",       underlying: null,     multiplier: 20,    marginRate: 0.06, unit: "index", basePrice: 18500.0, volatility: 0.015 },
 };
 
+// Perpetual futures: crypto's main derivative. No expiry; each tracks its
+// coin's spot price (the index) plus a small premium, and is held to it by
+// hourly funding between longs and shorts. Sized in coins (the coin's lot
+// size), leverage chosen per position, isolated margin.
+const PERPS = {
+  "BTC-PERP":  { name: "Bitcoin Perpetual",  underlying: "BTC" },
+  "ETH-PERP":  { name: "Ethereum Perpetual", underlying: "ETH" },
+  "SOL-PERP":  { name: "Solana Perpetual",   underlying: "SOL" },
+  "DOGE-PERP": { name: "Dogecoin Perpetual", underlying: "DOGE" },
+};
+const PERP_MAX_LEVERAGE = 50;
+const PERP_DEFAULT_LEVERAGE = 10;
+const PERP_MAINT_RATE = 0.005;      // maintenance margin, fraction of notional
+const FUNDING_MS = 60 * 60 * 1000;  // hourly, as on Hyperliquid and dYdX
+const FUNDING_CAP = 0.0005;         // ±0.05% per interval
+const MAX_PREMIUM = 0.002;          // perp trades within ±0.2% of its index
+
 // All contracts share one expiry a quarter out — far enough that the MVP never
 // has to auto-settle a position (deliberately out of scope for this milestone).
 const FUTURES_EXPIRY = Date.now() + 90 * 24 * 60 * 60 * 1000;
@@ -148,6 +165,22 @@ function buildInstruments() {
       step: 1,
       stepDecimals: 0,
       priceDecimals: 2,
+    };
+  }
+  for (const [symbol, d] of Object.entries(PERPS)) {
+    const base = defs[d.underlying];
+    defs[symbol] = {
+      name: d.name,
+      sector: "Crypto",
+      assetClass: "perp",
+      kind: "perp",
+      unit: "coin",
+      underlying: d.underlying,
+      basePrice: base.basePrice,
+      volatility: base.volatility,
+      step: base.step,
+      stepDecimals: base.stepDecimals,
+      priceDecimals: base.priceDecimals,
     };
   }
   return defs;
@@ -211,6 +244,8 @@ const portfolio = {
   positions: {},              // symbol -> { net, entry, margin }         (futures; net<0 = short)
   realizedPL: 0,              // combined spot + futures realized P&L (gross of fees)
   feesPaid: 0,                // trading fees charged, in USD
+  perps: {},                  // symbol -> { net, entry, margin, leverage, funding } (net<0 = short)
+  fundingPL: 0,               // funding received (+) / paid (−), in USD
 };
 const orders = [];            // executed orders, newest first
 let orderSeq = 1;
@@ -296,6 +331,18 @@ function initMarket() {
       q.underlying = def.underlying;
       q.expiry = def.expiry;
     }
+    if (def.kind === "perp") {
+      // A perp starts on its index (the spot coin, initialised earlier) and
+      // shares its history.
+      const idx = market[def.underlying];
+      Object.assign(q, { underlying: def.underlying, premium: 0, raw: idx.raw, price: idx.price,
+        history: idx.history.slice(), open: idx.open, prevClose: idx.prevClose, dayHigh: idx.dayHigh, dayLow: idx.dayLow });
+      q.candles = idx.candles.map((c) => ({ ...c }));
+      q.trades = seedTrades(q);
+      market[symbol] = q;
+      refreshChange(q);
+      continue;
+    }
     q.candles = seedCandles(q);
     q.trades = seedTrades(q);
     market[symbol] = q;
@@ -380,8 +427,15 @@ function aggregateCandles(q, intervalMs, limit) {
 
 function tickMarket() {
   for (const q of Object.values(market)) {
-    const w = moveWidth(q.volatility, 1 / TICKS_PER_DAY);
-    q.raw = Math.max(10 ** -q.priceDecimals, q.raw * (1 + rand(-w, w)));
+    if (q.kind === "perp") {
+      // Index (already ticked: spot instruments come first) times a
+      // mean-reverting premium.
+      q.premium = Math.max(-MAX_PREMIUM, Math.min(MAX_PREMIUM, q.premium * 0.95 + rand(-0.0002, 0.0002)));
+      q.raw = market[q.underlying].raw * (1 + q.premium);
+    } else {
+      const w = moveWidth(q.volatility, 1 / TICKS_PER_DAY);
+      q.raw = Math.max(10 ** -q.priceDecimals, q.raw * (1 + rand(-w, w)));
+    }
     const vol = tickVolume(q);
     q.price = roundPrice(q, q.raw);
     q.dayHigh = Math.max(q.dayHigh, q.price);
@@ -394,7 +448,9 @@ function tickMarket() {
     refreshChange(q);
     printTrades(q, Math.floor(rand(1, 4)));
     matchOrders(q);
+    if (q.kind === "perp") checkLiquidation(q);
   }
+  if (Date.now() >= nextFunding) settleFunding();
 }
 
 // ---------------------------------------------------------------------------
@@ -532,6 +588,15 @@ function publicQuote(q, includeHistory = false) {
     out.expiry = q.expiry;
     out.daysToExpiry = daysUntil(q.expiry);
   }
+  if (q.kind === "perp") {
+    out.underlying = q.underlying;
+    out.markPrice = q.price;
+    out.indexPrice = market[q.underlying].price;
+    out.fundingRate = fundingRate(q);
+    out.nextFundingTime = nextFunding;
+    out.maxLeverage = PERP_MAX_LEVERAGE;
+    out.maintenanceMarginRate = PERP_MAINT_RATE;
+  }
   if (includeHistory) out.history = q.history.slice();
   return out;
 }
@@ -600,6 +665,32 @@ function portfolioView() {
   }
   positions.sort((a, b) => b.notional - a.notional);
 
+  // Perpetual positions: isolated margin plus floating P&L, like futures.
+  const perpPositions = [];
+  for (const [symbol, p] of Object.entries(portfolio.perps)) {
+    const q = market[symbol];
+    const size = Math.abs(p.net);
+    const uPL = round2((q.price - p.entry) * p.net);
+    marginUsed += p.margin;
+    openPL += uPL;
+    perpPositions.push({
+      symbol,
+      name: q.name,
+      direction: p.net > 0 ? "long" : "short",
+      quantity: size,
+      entry: roundPrice(q, p.entry),
+      mark: q.price,
+      leverage: p.leverage,
+      margin: round2(p.margin),
+      notional: round2(q.price * size),
+      unrealizedPL: uPL,
+      roePct: p.margin > 0 ? round2((uPL / p.margin) * 100) : 0,
+      liquidationPrice: roundPrice(q, perpLiqPrice(p)),
+      funding: round2(p.funding),
+    });
+  }
+  perpPositions.sort((a, b) => b.notional - a.notional);
+
   // Cash set aside for resting buy orders is still the account's money.
   const reserved = round2(openOrders.reduce((sum, o) => sum + (o.side === "buy" ? o.reserved : 0), 0));
   const equity = round2(portfolio.cash + reserved + marketValue + marginUsed + openPL);
@@ -616,10 +707,12 @@ function portfolioView() {
     unrealizedPLPct: costBasis > 0 ? round2(((marketValue - costBasis) / costBasis) * 100) : 0,
     realizedPL: round2(portfolio.realizedPL),
     feesPaid: round2(portfolio.feesPaid),
+    fundingPL: round2(portfolio.fundingPL),
     totalPL: round2(equity - portfolio.startingCash),
     totalPLPct: round2(((equity - portfolio.startingCash) / portfolio.startingCash) * 100),
     holdings,
     positions,
+    perpPositions,
   };
 }
 
@@ -870,6 +963,9 @@ export const testing = {
   },
   matchOrders: (symbol) => matchOrders(market[symbol]),
   touch: (symbol) => touch(market[symbol]),
+  checkLiquidation: (symbol) => checkLiquidation(market[symbol]),
+  settleFunding: () => settleFunding(),
+  setPremium(symbol, premium) { market[symbol].premium = premium; },
 };
 
 // ---------------------------------------------------------------------------
@@ -1006,6 +1102,175 @@ function closeFuture(req) {
 }
 
 // ---------------------------------------------------------------------------
+// Perpetuals execution
+//
+// One order type (market) on isolated margin. Opening locks notional ÷
+// leverage out of free cash; an opposite order reduces, closes or flips the
+// position, like the dated futures above but sized in coins. A position is
+// liquidated when its mark crosses the liquidation price — the point where
+// margin plus floating P&L is down to the maintenance margin — and its
+// margin is lost. Funding settles hourly: a positive rate means the perp
+// trades above its index, so longs pay shorts.
+// ---------------------------------------------------------------------------
+let nextFunding = Math.ceil(Date.now() / FUNDING_MS) * FUNDING_MS;
+
+function fundingRate(q) {
+  // Premium spread over the 8 one-hour intervals of a classic 8h rate, plus
+  // the usual 0.01%-per-8h interest component, capped per interval.
+  const r = q.premium / 8 + 0.0001 / 8;
+  return roundTo(Math.max(-FUNDING_CAP, Math.min(FUNDING_CAP, r)), 6);
+}
+
+function perpLiqPrice(p) {
+  const size = Math.abs(p.net);
+  return p.net > 0
+    ? (p.entry * size - p.margin) / (size * (1 - PERP_MAINT_RATE))
+    : (p.entry * size + p.margin) / (size * (1 + PERP_MAINT_RATE));
+}
+
+function logPerp(q, fields) {
+  const order = { id: orderSeq++, kind: "perp", symbol: q.symbol, name: q.name, timestamp: Date.now(), ...fields };
+  logOrder(order);
+  return order;
+}
+
+function tradePerp(q, sign, qty, leverage, intent) {
+  const pos = portfolio.perps[q.symbol];
+  const net0 = pos ? pos.net : 0;
+  const mark = q.price;
+  let realized = 0, cashDelta = 0, openedMargin = 0, final = null;
+
+  if (net0 !== 0 && Math.sign(net0) !== sign) {
+    // Opposite the open position: close some/all of it, maybe flip.
+    const dir = Math.sign(net0), held = Math.abs(net0);
+    const closeQty = Math.min(qty, held);
+    const pnl = round2((mark - pos.entry) * closeQty * dir);
+    const released = round2(pos.margin * (closeQty / held));
+    realized = pnl;
+    cashDelta += released + pnl;
+    const flip = roundQty(q, qty - closeQty), left = roundQty(q, held - closeQty);
+    if (flip > 0) {
+      openedMargin = round2((flip * mark) / leverage);
+      cashDelta -= openedMargin;
+      final = { net: sign * flip, entry: mark, margin: openedMargin, leverage, funding: 0 };
+    } else if (left > 0) {
+      final = { ...pos, net: dir * left, margin: round2(pos.margin - released) };
+    }
+  } else {
+    // Open, or add on the same side at the position's leverage.
+    const lev = pos ? pos.leverage : leverage;
+    openedMargin = round2((qty * mark) / lev);
+    cashDelta -= openedMargin;
+    const size = roundQty(q, Math.abs(net0) + qty);
+    const entry = net0 ? (pos.entry * Math.abs(net0) + mark * qty) / size : mark;
+    final = { net: sign * size, entry, margin: round2((pos ? pos.margin : 0) + openedMargin), leverage: lev, funding: pos ? pos.funding : 0 };
+  }
+
+  const paid = fee(mark * qty, FEES.futures.taker);
+  cashDelta -= paid;
+  if (cashDelta < 0 && -cashDelta > portfolio.cash + 1e-6) {
+    return { error: "Insufficient margin", code: "insufficient_margin", status: 400 };
+  }
+  portfolio.cash = round2(portfolio.cash + cashDelta);
+  portfolio.feesPaid = round2(portfolio.feesPaid + paid);
+  portfolio.realizedPL = round2(portfolio.realizedPL + realized);
+  if (final) portfolio.perps[q.symbol] = final;
+  else delete portfolio.perps[q.symbol];
+
+  const order = logPerp(q, {
+    action: intent,
+    direction: intent === "close" ? (net0 > 0 ? "long" : "short") : sign > 0 ? "long" : "short",
+    quantity: qty,
+    price: mark,
+    leverage: final ? final.leverage : leverage,
+    margin: openedMargin,
+    realizedPL: realized,
+    fee: paid,
+    feeRate: FEES.futures.taker,
+    liquidity: "taker",
+  });
+  recordTrade(q, { price: mark, size: qty, side: sign > 0 ? "buy" : "sell", time: order.timestamp, own: true });
+  return { order, status: 200 };
+}
+
+function openPerp(req) {
+  const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
+  const direction = typeof req.direction === "string" ? req.direction.toLowerCase() : "";
+  const q = market[symbol];
+  if (!q || q.kind !== "perp") return { error: "Unknown perpetual contract", code: "unknown_contract", status: 400 };
+  if (direction !== "long" && direction !== "short") {
+    return { error: "Direction must be 'long' or 'short'", code: "invalid_direction", status: 400 };
+  }
+  const quantity = Number(req.quantity);
+  const qtyError = checkQuantity(q, quantity);
+  if (qtyError) return qtyError;
+  const leverage = req.leverage === undefined ? PERP_DEFAULT_LEVERAGE : Number(req.leverage);
+  if (!Number.isInteger(leverage) || leverage < 1 || leverage > PERP_MAX_LEVERAGE) {
+    return { error: `Leverage must be a whole number from 1 to ${PERP_MAX_LEVERAGE}`, code: "invalid_leverage", status: 400 };
+  }
+  const sign = direction === "long" ? 1 : -1;
+  const pos = portfolio.perps[symbol];
+  // Adding to a position keeps its leverage; asking for another is an error
+  // rather than a silent change.
+  if (pos && Math.sign(pos.net) === sign && req.leverage !== undefined && leverage !== pos.leverage) {
+    return { error: `This position uses ${pos.leverage}× leverage`, code: "leverage_mismatch", leverage: pos.leverage, status: 400 };
+  }
+  return tradePerp(q, sign, roundQty(q, quantity), leverage, "open");
+}
+
+function closePerp(req) {
+  const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
+  const q = market[symbol];
+  if (!q || q.kind !== "perp") return { error: "Unknown perpetual contract", code: "unknown_contract", status: 400 };
+  const pos = portfolio.perps[symbol];
+  if (!pos) return { error: "No open position to close", code: "no_position", status: 400 };
+  const held = Math.abs(pos.net);
+  const quantity = req.quantity === undefined ? held : Number(req.quantity);
+  const qtyError = checkQuantity(q, quantity);
+  if (qtyError) return qtyError;
+  // A close never flips the position.
+  return tradePerp(q, pos.net > 0 ? -1 : 1, Math.min(roundQty(q, quantity), held), pos.leverage, "close");
+}
+
+function checkLiquidation(q) {
+  const p = portfolio.perps[q.symbol];
+  if (!p) return;
+  const liq = perpLiqPrice(p);
+  if (p.net > 0 ? q.price > liq : q.price < liq) return;
+  // Isolated margin: the position closes at the mark and its margin is lost.
+  delete portfolio.perps[q.symbol];
+  portfolio.realizedPL = round2(portfolio.realizedPL - p.margin);
+  logPerp(q, {
+    action: "liquidation",
+    direction: p.net > 0 ? "long" : "short",
+    quantity: Math.abs(p.net),
+    price: q.price,
+    leverage: p.leverage,
+    margin: 0,
+    realizedPL: -round2(p.margin),
+    fee: 0,
+  });
+}
+
+function settleFunding() {
+  for (const [symbol, p] of Object.entries(portfolio.perps)) {
+    const q = market[symbol];
+    // Positive rate: longs pay, shorts receive.
+    const amount = round2(-Math.sign(p.net) * Math.abs(p.net) * q.price * fundingRate(q));
+    if (portfolio.cash + amount < 0) {
+      // Free cash can't cover it: the shortfall comes out of the margin.
+      p.margin = round2(p.margin + portfolio.cash + amount);
+      portfolio.cash = 0;
+    } else {
+      portfolio.cash = round2(portfolio.cash + amount);
+    }
+    p.funding = round2(p.funding + amount);
+    portfolio.fundingPL = round2(portfolio.fundingPL + amount);
+  }
+  nextFunding += FUNDING_MS;
+}
+
+// ---------------------------------------------------------------------------
 // HTTP server
 // ---------------------------------------------------------------------------
 
@@ -1063,6 +1328,14 @@ async function handleRequest(req) {
       return json(
         Object.values(market)
           .filter((q) => q.kind === "spot")
+          .map((q) => publicQuote(q)),
+      );
+    }
+
+    if (pathname === "/api/perps" && req.method === "GET") {
+      return json(
+        Object.values(market)
+          .filter((q) => q.kind === "perp")
           .map((q) => publicQuote(q)),
       );
     }
@@ -1150,12 +1423,18 @@ async function handleRequest(req) {
       "/api/orders/cancel": cancelOrder,
       "/api/futures/orders": openFuture,
       "/api/futures/close": closeFuture,
+      "/api/perps/orders": openPerp,
+      "/api/perps/close": closePerp,
     };
     if (req.method === "POST" && Object.hasOwn(writeHandlers, pathname)) {
       const parsed = await readJsonBody(req);
       if (parsed.error) return json({ error: parsed.error, code: parsed.code }, parsed.status);
       const result = writeHandlers[pathname](parsed.body);
-      if (result.error) return json({ error: result.error, code: result.code, step: result.step }, result.status);
+      if (result.error) {
+        // Forward the error with any detail it carries (e.g. `step`, `leverage`).
+        const { status, ...err } = result;
+        return json(err, status);
+      }
       return json({ order: result.order, portfolio: portfolioView() });
     }
 

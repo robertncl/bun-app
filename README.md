@@ -23,6 +23,13 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   - **Derivatives** (9 futures) — metals, energy, grains and equity-index contracts.
 - **Spot trading** — buy/sell instruments outright and hold long-only. Market orders fill
   instantly and **cross the spread**: buys at the best ask, sells at the best bid.
+- **Perpetual futures** — BTC-PERP, ETH-PERP, SOL-PERP, DOGE-PERP: no expiry, sized in coins,
+  priced off the spot index plus a small mean-reverting premium. Pick **1–50× leverage** per
+  position on **isolated margin** (initial margin = notional ÷ leverage, maintenance 0.5%).
+  Every position has a liquidation price; if the mark reaches it the position is
+  **liquidated** and its margin lost. **Funding** settles hourly (premium-based, capped at
+  ±0.05%): when the perp trades above its index, longs pay shorts. The trade screen shows
+  mark, index, funding rate with a countdown and an estimated liquidation price.
 - **Limit & stop orders** (spot) — a limit that crosses the book fills at once at the touch;
   otherwise it rests and its cash (buys) or units (sells) are **reserved**, so they can't be
   spent twice. Stops are stop-market orders that trigger when the touch reaches the stop
@@ -109,6 +116,9 @@ The server starts on http://localhost:3000.
 | POST   | `/api/orders/cancel`   | `{ id }` — cancel a resting order and release its reservation. |
 | POST   | `/api/futures/orders`  | Open/add a futures position (long/short).                |
 | POST   | `/api/futures/close`   | Close a futures position (all, or `contracts` of it).    |
+| GET    | `/api/perps`           | Perpetual contracts with `markPrice`, `indexPrice`, `fundingRate` (hourly), `nextFundingTime`, `maxLeverage`, `maintenanceMarginRate`. |
+| POST   | `/api/perps/orders`    | `{ symbol, direction, quantity, leverage? }` — open/add/reduce/flip a perp position (leverage 1–50, default 10; adding keeps the position's). |
+| POST   | `/api/perps/close`     | `{ symbol, quantity? }` — close all or part of a perp position. |
 | GET    | `/api/fees`            | Fee schedule: `{ spot: { maker, taker }, futures: { maker, taker } }` (fractions of notional). |
 | GET    | `/api/fx`              | Display-currency rates per 1 USD (`{ base, indicative, rates }`); fixed, simulated. |
 
