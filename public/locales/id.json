@@ -68,11 +68,7 @@
   "side.close": "Tutup",
 
   "chart.loading": "Memuat pasar…",
-  "chart.aria": "Harga {symbol} selama {count} tick terakhir, dari {from} ke {to}",
-  "chart.open": "Pembukaan {price}",
   "chart.today": "{change} ({pct}) hari ini",
-  "chart.live": "Langsung · {count} tick terakhir",
-  "chart.now": "Sekarang",
 
   "stat.notional": "Nilai nosional",
   "stat.marginPerContract": "Margin / kontrak",
@@ -189,5 +185,17 @@
   "error.invalid_step": "Jumlah harus kelipatan positif dari {step}.",
   "ticket.lotSize": "Pecahan diizinkan, dengan kelipatan {step} {symbol}.",
   "ticket.pctBuy": "Gunakan {pct} dari kas tersedia",
-  "ticket.pctSell": "Jual {pct} dari {symbol} Anda"
+  "ticket.pctSell": "Jual {pct} dari {symbol} Anda",
+
+  "chart.interval": "Interval candle",
+  "chart.tf.1m": "1m",
+  "chart.tf.5m": "5m",
+  "chart.tf.15m": "15m",
+  "chart.tf.1h": "1j",
+  "chart.tf.4h": "4j",
+  "chart.candleAria": "Grafik candlestick {symbol} ({interval}). Candle terakhir: pembukaan {open}, tertinggi {high}, terendah {low}, penutupan {close}.",
+  "chart.candlesCaption": {"other": "{count} candle · {interval}"},
+
+  "error.invalid_interval": "Interval candle tidak didukung.",
+  "error.invalid_limit": "Jumlah candle yang diminta di luar batas."
 }

@@ -68,11 +68,7 @@
   "side.close": "Close",
 
   "chart.loading": "Loading markets…",
-  "chart.aria": "{symbol} price over the last {count} ticks, from {from} to {to}",
-  "chart.open": "Open {price}",
   "chart.today": "{change} ({pct}) today",
-  "chart.live": "Live · last {count} ticks",
-  "chart.now": "Now",
 
   "stat.notional": "Notional",
   "stat.marginPerContract": "Margin / contract",
@@ -189,5 +185,17 @@
   "error.invalid_step": "Quantity must be a positive multiple of {step}.",
   "ticket.lotSize": "Fractions allowed, in steps of {step} {symbol}.",
   "ticket.pctBuy": "Use {pct} of available cash",
-  "ticket.pctSell": "Sell {pct} of your {symbol}"
+  "ticket.pctSell": "Sell {pct} of your {symbol}",
+
+  "chart.interval": "Candle interval",
+  "chart.tf.1m": "1m",
+  "chart.tf.5m": "5m",
+  "chart.tf.15m": "15m",
+  "chart.tf.1h": "1h",
+  "chart.tf.4h": "4h",
+  "chart.candleAria": "{symbol} {interval} candlestick chart. Latest candle: open {open}, high {high}, low {low}, close {close}.",
+  "chart.candlesCaption": {"one": "{count} candle · {interval}", "other": "{count} candles · {interval}"},
+
+  "error.invalid_interval": "Unsupported candle interval.",
+  "error.invalid_limit": "Too many or too few candles requested."
 }

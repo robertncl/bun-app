@@ -68,11 +68,7 @@
   "side.close": "Закрытие",
 
   "chart.loading": "Загрузка рынков…",
-  "chart.aria": "Цена {symbol} за последние {count} тиков, от {from} до {to}",
-  "chart.open": "Открытие {price}",
   "chart.today": "{change} ({pct}) сегодня",
-  "chart.live": "В реальном времени · последние {count} тиков",
-  "chart.now": "Сейчас",
 
   "stat.notional": "Номинал",
   "stat.marginPerContract": "Маржа / контракт",
@@ -189,5 +185,17 @@
   "error.invalid_step": "Количество должно быть положительным и кратным {step}.",
   "ticket.lotSize": "Можно дробное количество, с шагом {step} {symbol}.",
   "ticket.pctBuy": "Использовать {pct} доступных средств",
-  "ticket.pctSell": "Продать {pct} ваших {symbol}"
+  "ticket.pctSell": "Продать {pct} ваших {symbol}",
+
+  "chart.interval": "Таймфрейм свечей",
+  "chart.tf.1m": "1м",
+  "chart.tf.5m": "5м",
+  "chart.tf.15m": "15м",
+  "chart.tf.1h": "1ч",
+  "chart.tf.4h": "4ч",
+  "chart.candleAria": "Свечной график {symbol} ({interval}). Последняя свеча: открытие {open}, максимум {high}, минимум {low}, закрытие {close}.",
+  "chart.candlesCaption": {"one": "{count} свеча · {interval}", "few": "{count} свечи · {interval}", "many": "{count} свечей · {interval}", "other": "{count} свечи · {interval}"},
+
+  "error.invalid_interval": "Неподдерживаемый таймфрейм свечей.",
+  "error.invalid_limit": "Запрошенное число свечей вне допустимого диапазона."
 }

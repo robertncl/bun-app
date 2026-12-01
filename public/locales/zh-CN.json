@@ -68,11 +68,7 @@
   "side.close": "平仓",
 
   "chart.loading": "正在加载市场…",
-  "chart.aria": "{symbol} 最近 {count} 个跳动的价格，从 {from} 到 {to}",
-  "chart.open": "开盘 {price}",
   "chart.today": "今日 {change}（{pct}）",
-  "chart.live": "实时 · 最近 {count} 个跳动",
-  "chart.now": "现在",
 
   "stat.notional": "名义价值",
   "stat.marginPerContract": "每手保证金",
@@ -189,5 +185,17 @@
   "error.invalid_step": "数量必须是 {step} 的正整数倍。",
   "ticket.lotSize": "支持小数，最小单位 {step} {symbol}。",
   "ticket.pctBuy": "使用可用现金的 {pct}",
-  "ticket.pctSell": "卖出您持有的 {symbol} 的 {pct}"
+  "ticket.pctSell": "卖出您持有的 {symbol} 的 {pct}",
+
+  "chart.interval": "K线周期",
+  "chart.tf.1m": "1分钟",
+  "chart.tf.5m": "5分钟",
+  "chart.tf.15m": "15分钟",
+  "chart.tf.1h": "1小时",
+  "chart.tf.4h": "4小时",
+  "chart.candleAria": "{symbol} {interval} K线图。最新一根：开 {open}，高 {high}，低 {low}，收 {close}。",
+  "chart.candlesCaption": {"other": "{count} 根K线 · {interval}"},
+
+  "error.invalid_interval": "不支持的K线周期。",
+  "error.invalid_limit": "请求的K线数量超出范围。"
 }

@@ -21,6 +21,9 @@
 const POLL_MS = 2000;
 
 const ASSET_TABS = ["all", "equity", "crypto", "commodity", "future"];
+const INTERVALS = ["1m", "5m", "15m", "1h", "4h"];
+const CANDLE_COUNT = 90;
+const PREF_INTERVAL = "bt.interval";
 
 let stocks = {};          // symbol -> quote (spot and futures combined)
 let portfolio = null;
@@ -31,6 +34,8 @@ let qty = 1;
 let searchTerm = "";
 let assetFilter = "all";
 let ticketKey = "";        // symbol|side|locale|currency the ticket markup was built for
+let interval = INTERVALS.includes(readPref(PREF_INTERVAL)) ? readPref(PREF_INTERVAL) : "1m";
+let candles = { key: "", list: [] }; // candles for `${symbol}|${interval}`
 
 // --- formatting helpers ---------------------------------------------------
 const plClass = (n) => (n < 0 ? " down" : n > 0 ? " up" : "");
@@ -94,9 +99,8 @@ const ICON_INFO = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" s
 const ICON_CHECK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
 
 // --- charts (dependency-free SVG polylines, no fill) -----------------------
-function scale(values, w, h, padY, extra = []) {
-  const all = values.concat(extra);
-  const min = Math.min(...all), max = Math.max(...all);
+function scale(values, w, h, padY) {
+  const min = Math.min(...values), max = Math.max(...values);
   const range = max - min || 1;
   return (v) => h - padY - ((v - min) / range) * (h - padY * 2);
 }
@@ -112,26 +116,71 @@ const sparkSVG = (values) =>
     <polyline points="${points(values, 64, 24, 3)}" fill="none" stroke="var(--mn-data-line)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
   </svg>`;
 
-function chartSVG(s) {
-  const values = s.spark || [];
-  if (values.length < 2) return "";
-  const W = 600, H = 250, PAD = 30;
-  const y = scale(values, W, H, PAD, [s.open]);
-  const line = values.map((v, i) => ((i / (values.length - 1)) * W).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
-  const lastY = y(values[values.length - 1]);
-  const openY = y(s.open);
-  const label = t("chart.aria", { symbol: s.symbol, count: values.length, from: quote(s, values[0]), to: quote(s, s.price) });
+// Candlesticks in the Modernist palette: direction is told by fill, not hue —
+// a rising candle is hollow (paper body, ink outline), a falling one solid
+// ink, the long-standing monochrome convention. Volume sits underneath in
+// rule grey; the latest close is the chart's one blue mark.
+function candleSVG(s, list) {
+  if (list.length < 2) return "";
+  const W = 600, TOP = 10, PRICE_H = 180, VOL_TOP = 205, VOL_H = 45;
+  const hi = Math.max(...list.map((c) => c.h)), lo = Math.min(...list.map((c) => c.l));
+  const range = hi - lo || 1;
+  const y = (v) => TOP + ((hi - v) / range) * PRICE_H;
+  const maxV = Math.max(...list.map((c) => c.v)) || 1;
+  const slot = W / list.length, body = Math.max(1, slot * 0.62);
+  const f = (n) => n.toFixed(1);
+  const last = list[list.length - 1];
+  const lastY = y(last.c);
+
+  const sticks = list.map((c, i) => {
+    const x = i * slot + slot / 2;
+    const up = c.c >= c.o;
+    const top = y(Math.max(c.o, c.c)), h = Math.max(1, Math.abs(y(c.o) - y(c.c)));
+    const vh = Math.max(1, (c.v / maxV) * VOL_H);
+    return `<line x1="${f(x)}" y1="${f(y(c.h))}" x2="${f(x)}" y2="${f(y(c.l))}" stroke="var(--mn-data-line)"/>` +
+      `<rect x="${f(x - body / 2)}" y="${f(top)}" width="${f(body)}" height="${f(h)}" fill="${up ? "var(--mn-paper)" : "var(--mn-data-line)"}" stroke="var(--mn-data-line)"/>` +
+      `<rect x="${f(x - body / 2)}" y="${f(VOL_TOP + VOL_H - vh)}" width="${f(body)}" height="${f(vh)}" fill="var(--mn-rule)"/>`;
+  }).join("");
+
+  // Price axis: high, middle and low, skipping any that would collide with
+  // the latest-price label.
+  const grid = [hi, (hi + lo) / 2, lo].map((v) => {
+    const gy = y(v);
+    const label = Math.abs(gy - lastY) < 14 ? "" :
+      `<text x="${W + 8}" y="${f(gy + 4)}" font-size="11" fill="var(--mn-ink-3)" font-family="var(--mn-font-sans)">${esc(quote(s, v))}</text>`;
+    return `<line x1="0" y1="${f(gy)}" x2="${W}" y2="${f(gy)}" stroke="var(--mn-rule)"/>${label}`;
+  }).join("");
+
+  const label = t("chart.candleAria", {
+    symbol: s.symbol, interval: t("chart.tf." + interval),
+    open: quote(s, last.o), high: quote(s, last.h), low: quote(s, last.l), close: quote(s, last.c),
+  });
   return `<svg viewBox="0 0 690 260" role="img" aria-label="${esc(label)}">
-    <line x1="0" y1="40" x2="690" y2="40" stroke="var(--mn-rule)"/>
-    <line x1="0" y1="110" x2="690" y2="110" stroke="var(--mn-rule)"/>
-    <line x1="0" y1="180" x2="690" y2="180" stroke="var(--mn-rule)"/>
-    <line x1="0" y1="250" x2="690" y2="250" stroke="var(--mn-rule-strong)"/>
-    <line x1="0" y1="${openY.toFixed(1)}" x2="${W}" y2="${openY.toFixed(1)}" stroke="var(--mn-data-line)" stroke-dasharray="4 4"/>
-    <text x="4" y="${(openY - 6).toFixed(1)}" font-size="11" fill="var(--mn-ink-3)" font-family="var(--mn-font-sans)">${th("chart.open", { price: quote(s, s.open) })}</text>
-    <polyline points="${line}" fill="none" stroke="var(--mn-data-line)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${W}" cy="${lastY.toFixed(1)}" r="4" fill="var(--mn-data-highlight)"/>
-    <text x="${W + 8}" y="${(lastY + 4).toFixed(1)}" font-size="12" font-weight="600" fill="var(--mn-data-highlight)" font-family="var(--mn-font-sans)">${esc(quote(s, s.price))}</text>
+    ${grid}
+    <line x1="0" y1="${VOL_TOP + VOL_H}" x2="690" y2="${VOL_TOP + VOL_H}" stroke="var(--mn-rule-strong)"/>
+    ${sticks}
+    <line x1="0" y1="${f(lastY)}" x2="${W}" y2="${f(lastY)}" stroke="var(--mn-data-highlight)" stroke-dasharray="3 3"/>
+    <text x="${W + 8}" y="${f(lastY + 4)}" font-size="12" font-weight="600" fill="var(--mn-data-highlight)" font-family="var(--mn-font-sans)">${esc(quote(s, last.c))}</text>
   </svg>`;
+}
+
+const candleKey = (symbol) => `${symbol}|${interval}`;
+const candlesURL = (symbol) =>
+  `/api/candles/${encodeURIComponent(symbol)}?interval=${interval}&limit=${CANDLE_COUNT}`;
+
+async function loadCandles() {
+  const symbol = selected;
+  if (!symbol) return;
+  try {
+    const data = await fetch(candlesURL(symbol)).then((r) => r.json());
+    // Ignore a response that arrives after the user picked another market or interval.
+    if (candleKey(symbol) === candleKey(selected) && data.interval === interval) {
+      candles = { key: candleKey(symbol), list: data.candles };
+      renderChart();
+    }
+  } catch (err) {
+    console.error("candles failed:", err);
+  }
 }
 
 // --- toast ------------------------------------------------------------
@@ -284,7 +333,9 @@ function renderChart() {
     : [["stat.open", quote(s, s.open)], ["stat.dayHigh", quote(s, s.dayHigh)], ["stat.dayLow", quote(s, s.dayLow)],
        ["stat.volume", fmt.compact(s.volume)]];
 
-  const ticks = s.spark.length;
+  const list = candles.key === candleKey(s.symbol) ? candles.list : [];
+  const span = list.length > 1 ? list[list.length - 1].t - list[0].t : 0;
+  const withDate = span >= 20 * 60 * 60 * 1000;
   card.innerHTML = `
     <div class="bt-chart__head">
       <div class="bt-chart__sym">
@@ -297,13 +348,25 @@ function renderChart() {
           change: quote(s, s.change, { signed: true }), pct: fmt.pct(s.changePct) })}</div>
       </div>
     </div>
+    <div class="mn-tabs bt-intervals" role="group" aria-label="${th("chart.interval")}">
+      ${INTERVALS.map((iv) => `<button type="button" class="mn-tab" data-interval="${iv}" aria-pressed="${iv === interval}">${th("chart.tf." + iv)}</button>`).join("")}
+    </div>
     <figure class="bt-figure" dir="ltr">
-      ${chartSVG(s)}
-      <figcaption><span>${esc(fmt.secondsAgo(Math.round((ticks * POLL_MS) / 1000)))}</span><span>${th("chart.live", { count: ticks })}</span><span>${th("chart.now")}</span></figcaption>
+      ${list.length > 1 ? candleSVG(s, list) : `<div class="bt-chart__empty">${th("chart.loading")}</div>`}
+      ${list.length > 1 ? `<figcaption><span>${esc(fmt.dateTime(list[0].t, withDate))}</span><span>${th("chart.candlesCaption", {
+        count: list.length, interval: t("chart.tf." + interval) })}</span><span>${esc(fmt.dateTime(list[list.length - 1].t, withDate))}</span></figcaption>` : ""}
     </figure>
     <dl class="bt-stats">
       ${stats.map(([k, v]) => `<div><dt>${th(k)}</dt><dd>${v}</dd></div>`).join("")}
     </dl>`;
+  card.querySelectorAll("[data-interval]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (b.dataset.interval === interval) return;
+      interval = b.dataset.interval;
+      writePref(PREF_INTERVAL, interval);
+      renderChart();
+      loadCandles();
+    }));
 }
 
 // --- ticket ----------------------------------------------------------
@@ -488,11 +551,13 @@ function renderTicket() {
 
 function selectStock(symbol) {
   if (!stocks[symbol]) return;
-  if (selected !== symbol) { side = ticketSides(stocks[symbol])[0]; qty = 1; }
+  const changed = selected !== symbol;
+  if (changed) { side = ticketSides(stocks[symbol])[0]; qty = 1; }
   selected = symbol;
   renderMarketList();
   renderChart();
   renderTicket();
+  if (changed) loadCandles();
 }
 
 // --- trading ---------------------------------------------------------
@@ -671,12 +736,15 @@ function syncNav() {
 // --- data loop ------------------------------------------------------
 async function refresh() {
   try {
-    const [s, f, p, o] = await Promise.all([
+    const want = selected ? candleKey(selected) : "";
+    const [s, f, p, o, c] = await Promise.all([
       fetch("/api/stocks").then((r) => r.json()),
       fetch("/api/futures").then((r) => r.json()),
       fetch("/api/portfolio").then((r) => r.json()),
       fetch("/api/orders").then((r) => r.json()),
+      selected ? fetch(candlesURL(selected)).then((r) => r.json()) : null,
     ]);
+    if (c && want === candleKey(selected)) candles = { key: want, list: c.candles };
 
     stocks = {};
     s.forEach((q) => (stocks[q.symbol] = q));

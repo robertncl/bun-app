@@ -241,9 +241,12 @@ const fmt = {
     return formatter("time", {}, () =>
       new Intl.DateTimeFormat(i18n.locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })).format(ts);
   },
-  secondsAgo(s) {
-    return formatter("rtf", {}, () =>
-      new Intl.RelativeTimeFormat(i18n.locale, { numeric: "always", style: "short" })).format(-s, "second");
+  // Candle timestamps: time only for intraday intervals, date + time once
+  // the chart spans days.
+  dateTime(ts, withDate = false) {
+    return formatter("dt" + withDate, {}, () => new Intl.DateTimeFormat(i18n.locale, withDate
+      ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }
+      : { hour: "2-digit", minute: "2-digit" })).format(ts);
   },
   currencyName(code) {
     try {
