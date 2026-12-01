@@ -10,9 +10,13 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
 
 ## Features
 
-- **Live market** — 33 instruments whose prices random-walk every 2 seconds, each with
+- **Live market** — 42 instruments whose prices random-walk every 2 seconds, each with
   day open/high/low, volume and a rolling price history, across four asset classes:
-  - **Stocks** (12 equities) and **Crypto** (BTC, ETH) — traded spot.
+  - **Stocks** (12 equities) — traded spot in whole shares.
+  - **Crypto** (11 coins: BTC, ETH, SOL, BNB, XRP, DOGE, ADA, AVAX, LINK, DOT, LTC) — traded
+    spot in **fractions**. Each coin has a lot size (`step`, e.g. 0.00001 BTC) and its own
+    quote precision (`priceDecimals`, e.g. 5 for DOGE); the ticket offers 25/50/75%/Max of
+    buying power, and volume is counted in coins.
   - **Commodities** (10) — gold, silver, crude (WTI/Brent), natural gas, copper, and
     agricultural products (wheat, corn, coffee, sugar) — also traded spot.
   - **Derivatives** (9 futures) — metals, energy, grains and equity-index contracts.

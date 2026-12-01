@@ -72,8 +72,20 @@ const SPOT = {
   XOM:   { name: "Exxon Mobil",       sector: "Energy",        assetClass: "equity", basePrice: 113.20, volatility: 0.014 },
   DIS:   { name: "Walt Disney Co.",   sector: "Communication", assetClass: "equity", basePrice: 101.50, volatility: 0.016 },
   // ----- Crypto -----
-  BTC:   { name: "Bitcoin",           sector: "Crypto",        assetClass: "crypto", basePrice: 67500,  volatility: 0.035 },
-  ETH:   { name: "Ethereum",          sector: "Crypto",        assetClass: "crypto", basePrice: 3520,   volatility: 0.040 },
+  // Crypto trades in fractions of a coin: `step` is the lot size (the smallest
+  // tradable increment) and `priceDecimals` the quote precision, so a $0.16
+  // coin still moves visibly tick to tick.
+  BTC:   { name: "Bitcoin",           sector: "Crypto",        assetClass: "crypto", basePrice: 67500,  volatility: 0.035, step: 0.00001 },
+  ETH:   { name: "Ethereum",          sector: "Crypto",        assetClass: "crypto", basePrice: 3520,   volatility: 0.040, step: 0.0001 },
+  SOL:   { name: "Solana",            sector: "Crypto",        assetClass: "crypto", basePrice: 165,    volatility: 0.050, step: 0.001 },
+  BNB:   { name: "BNB",               sector: "Crypto",        assetClass: "crypto", basePrice: 590,    volatility: 0.035, step: 0.001 },
+  XRP:   { name: "XRP",               sector: "Crypto",        assetClass: "crypto", basePrice: 0.55,   volatility: 0.045, step: 0.1,  priceDecimals: 4 },
+  DOGE:  { name: "Dogecoin",          sector: "Crypto",        assetClass: "crypto", basePrice: 0.16,   volatility: 0.060, step: 1,    priceDecimals: 5 },
+  ADA:   { name: "Cardano",           sector: "Crypto",        assetClass: "crypto", basePrice: 0.45,   volatility: 0.050, step: 0.1,  priceDecimals: 4 },
+  AVAX:  { name: "Avalanche",         sector: "Crypto",        assetClass: "crypto", basePrice: 35,     volatility: 0.055, step: 0.01, priceDecimals: 3 },
+  LINK:  { name: "Chainlink",         sector: "Crypto",        assetClass: "crypto", basePrice: 15,     volatility: 0.050, step: 0.01, priceDecimals: 3 },
+  DOT:   { name: "Polkadot",          sector: "Crypto",        assetClass: "crypto", basePrice: 7,      volatility: 0.050, step: 0.01, priceDecimals: 3 },
+  LTC:   { name: "Litecoin",          sector: "Crypto",        assetClass: "crypto", basePrice: 82,     volatility: 0.040, step: 0.001 },
   // ----- Commodities (spot) -----
   XAU:    { name: "Gold (Spot)",      sector: "Metals",        assetClass: "commodity", basePrice: 2350.00, volatility: 0.010, unit: "oz" },
   XAG:    { name: "Silver (Spot)",    sector: "Metals",        assetClass: "commodity", basePrice: 30.50,   volatility: 0.018, unit: "oz" },
@@ -103,10 +115,25 @@ const FUTURES = {
 // has to auto-settle a position (deliberately out of scope for this milestone).
 const FUTURES_EXPIRY = Date.now() + 90 * 24 * 60 * 60 * 1000;
 
+// Number of decimals in a lot size such as 0.00001 (→ 5) or 1 (→ 0).
+function decimalsOf(step) {
+  const s = String(step);
+  return s.includes("e-") ? Number(s.split("e-")[1]) : (s.split(".")[1] || "").length;
+}
+
 function buildInstruments() {
   const defs = {};
   for (const [symbol, d] of Object.entries(SPOT)) {
-    defs[symbol] = { ...d, kind: "spot", unit: d.unit || "share" };
+    const step = d.step || 1;
+    if (Math.log10(step) % 1 !== 0) throw new Error(`${symbol}: lot size must be a power of ten`);
+    defs[symbol] = {
+      ...d,
+      kind: "spot",
+      unit: d.unit || (d.assetClass === "crypto" ? "coin" : "share"),
+      step,
+      stepDecimals: decimalsOf(step),
+      priceDecimals: d.priceDecimals ?? (d.basePrice < 1 ? 4 : 2),
+    };
   }
   for (const [symbol, d] of Object.entries(FUTURES)) {
     defs[symbol] = {
@@ -116,6 +143,9 @@ function buildInstruments() {
       sector: `${d.sector} Future`,
       leverage: Math.round(1 / d.marginRate),
       expiry: FUTURES_EXPIRY,
+      step: 1,
+      stepDecimals: 0,
+      priceDecimals: 2,
     };
   }
   return defs;
@@ -184,13 +214,36 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+function roundTo(n, decimals) {
+  const f = 10 ** decimals;
+  return Math.round(n * f) / f;
+}
+
+const roundPrice = (q, n) => roundTo(n, q.priceDecimals);
+const roundQty = (q, n) => roundTo(n, q.stepDecimals);
+
 function daysUntil(ts) {
   return Math.max(0, Math.ceil((ts - Date.now()) / (24 * 60 * 60 * 1000)));
 }
 
 function refreshChange(q) {
-  q.change = round2(q.price - q.prevClose);
+  q.change = roundPrice(q, q.price - q.prevClose);
   q.changePct = q.prevClose ? round2((q.change / q.prevClose) * 100) : 0;
+}
+
+// Volume is counted in the instrument's own units. Share-like instruments
+// trade millions of units a day; a coin's daily volume is sized in dollars
+// ($50M–$500M) and converted to coins, so BTC doesn't print millions of coins.
+function seedVolume(def) {
+  if (def.assetClass === "crypto") return roundTo(rand(5e7, 5e8) / def.basePrice, def.stepDecimals);
+  return Math.round(rand(1_000_000, 20_000_000));
+}
+
+// A day is 43,200 two-second ticks; ~$1k–$12k a tick keeps a coin's daily
+// turnover in the same $50M–$500M band it was seeded with.
+function tickVolume(q) {
+  if (q.assetClass === "crypto") return roundQty(q, rand(1e3, 1.2e4) / q.price);
+  return Math.round(rand(1_000, 200_000));
 }
 
 function initMarket() {
@@ -199,7 +252,7 @@ function initMarket() {
     // Seed gentle noise around the base price so charts aren't empty on boot.
     const history = [];
     for (let i = 0; i < HISTORY_LEN; i++) {
-      history.push(round2(prevClose * (1 + rand(-0.5, 0.5) * def.volatility)));
+      history.push(roundTo(prevClose * (1 + rand(-0.5, 0.5) * def.volatility), def.priceDecimals));
     }
     const price = history[history.length - 1];
     const q = {
@@ -210,12 +263,15 @@ function initMarket() {
       kind: def.kind,
       unit: def.unit,
       volatility: def.volatility,
+      step: def.step,
+      stepDecimals: def.stepDecimals,
+      priceDecimals: def.priceDecimals,
       price,
       open: history[0],
       prevClose,
       dayHigh: Math.max(price, prevClose),
       dayLow: Math.min(price, prevClose),
-      volume: Math.round(rand(1_000_000, 20_000_000)),
+      volume: seedVolume(def),
       history,
       updatedAt: Date.now(),
     };
@@ -234,11 +290,12 @@ function initMarket() {
 function tickMarket() {
   for (const q of Object.values(market)) {
     const drift = rand(-q.volatility, q.volatility);
-    const next = Math.max(0.01, q.price * (1 + drift));
-    q.price = round2(next);
+    const floor = 10 ** -q.priceDecimals;
+    const next = Math.max(floor, q.price * (1 + drift));
+    q.price = roundPrice(q, next);
     q.dayHigh = Math.max(q.dayHigh, q.price);
     q.dayLow = Math.min(q.dayLow, q.price);
-    q.volume += Math.round(rand(1_000, 200_000));
+    q.volume = roundQty(q, q.volume + tickVolume(q));
     q.history.push(q.price);
     if (q.history.length > HISTORY_LEN) q.history.shift();
     q.updatedAt = Date.now();
@@ -270,6 +327,8 @@ function publicQuote(q, includeHistory = false) {
     dayHigh: q.dayHigh,
     dayLow: q.dayLow,
     volume: q.volume,
+    step: q.step,
+    priceDecimals: q.priceDecimals,
     spark: q.history.slice(-30),
     updatedAt: q.updatedAt,
   };
@@ -371,6 +430,20 @@ function portfolioView() {
 // ---------------------------------------------------------------------------
 // Order execution (market orders, filled instantly at the current price)
 // ---------------------------------------------------------------------------
+
+// A quantity must be positive and a whole number of lots. Whole-unit
+// instruments (shares, commodities, futures) keep the original message;
+// fractional ones (crypto) report their lot size so the UI can show it.
+// Lot sizes are powers of ten, so "a whole number of lots" means "no digits
+// beyond the step's decimal places". Dividing by the step instead would drift:
+// 1,000,000 / 0.00001 isn't exactly an integer in floating point.
+function checkQuantity(q, quantity) {
+  const onStep = Math.abs(roundQty(q, quantity) - quantity) <= Number.EPSILON * Math.max(1, quantity) * 4;
+  if (Number.isFinite(quantity) && quantity > 0 && onStep) return null;
+  return q.step === 1
+    ? { error: "Quantity must be a positive whole number", code: "invalid_quantity", status: 400 }
+    : { error: `Quantity must be a positive multiple of ${q.step}`, code: "invalid_step", step: q.step, status: 400 };
+}
 function placeOrder(req) {
   const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
   const side = typeof req.side === "string" ? req.side.toLowerCase() : "";
@@ -385,13 +458,13 @@ function placeOrder(req) {
   if (side !== "buy" && side !== "sell") {
     return { error: "Side must be 'buy' or 'sell'", code: "invalid_side", status: 400 };
   }
-  if (!Number.isInteger(quantity) || quantity <= 0) {
-    return { error: "Quantity must be a positive whole number", code: "invalid_quantity", status: 400 };
-  }
 
   const q = market[symbol];
+  const qtyError = checkQuantity(q, quantity);
+  if (qtyError) return qtyError;
+  const qty = roundQty(q, quantity);
   const price = q.price;
-  const total = round2(price * quantity);
+  const total = round2(price * qty);
 
   if (side === "buy") {
     if (total > portfolio.cash) {
@@ -399,19 +472,19 @@ function placeOrder(req) {
     }
     portfolio.cash = round2(portfolio.cash - total);
     const h = portfolio.holdings[symbol] || { shares: 0, avgCost: 0 };
-    const shares = h.shares + quantity;
-    h.avgCost = (h.avgCost * h.shares + price * quantity) / shares;
+    const shares = roundQty(q, h.shares + qty);
+    h.avgCost = (h.avgCost * h.shares + price * qty) / shares;
     h.shares = shares;
     portfolio.holdings[symbol] = h;
   } else {
     const h = portfolio.holdings[symbol];
-    if (!h || h.shares < quantity) {
+    if (!h || h.shares < qty) {
       return { error: "Insufficient shares", code: "insufficient_shares", status: 400 };
     }
     portfolio.cash = round2(portfolio.cash + total);
-    portfolio.realizedPL = round2(portfolio.realizedPL + (price - h.avgCost) * quantity);
-    h.shares -= quantity;
-    if (h.shares === 0) delete portfolio.holdings[symbol];
+    portfolio.realizedPL = round2(portfolio.realizedPL + (price - h.avgCost) * qty);
+    h.shares = roundQty(q, h.shares - qty);
+    if (h.shares <= 0) delete portfolio.holdings[symbol];
   }
 
   const order = {
@@ -420,8 +493,8 @@ function placeOrder(req) {
     symbol,
     name: q.name,
     side,
-    quantity,
-    price: round2(price),
+    quantity: qty,
+    price,
     total,
     timestamp: Date.now(),
   };
@@ -659,7 +732,7 @@ async function handleRequest(req) {
       const parsed = await readJsonBody(req);
       if (parsed.error) return json({ error: parsed.error, code: parsed.code }, parsed.status);
       const result = writeHandlers[pathname](parsed.body);
-      if (result.error) return json({ error: result.error, code: result.code }, result.status);
+      if (result.error) return json({ error: result.error, code: result.code, step: result.step }, result.status);
       return json({ order: result.order, portfolio: portfolioView() });
     }
 

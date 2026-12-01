@@ -184,5 +184,10 @@
   "error.no_position": "No open position to close.",
   "error.unsupported_media_type": "The request must be sent as JSON.",
   "error.cross_site": "Cross-site requests are not allowed.",
-  "error.invalid_json": "The request body isn't valid JSON."
+  "error.invalid_json": "The request body isn't valid JSON.",
+
+  "error.invalid_step": "Quantity must be a positive multiple of {step}.",
+  "ticket.lotSize": "Fractions allowed, in steps of {step} {symbol}.",
+  "ticket.pctBuy": "Use {pct} of available cash",
+  "ticket.pctSell": "Sell {pct} of your {symbol}"
 }

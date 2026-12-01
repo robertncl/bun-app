@@ -219,5 +219,10 @@
   "error.no_position": "لا يوجد مركز مفتوح لإغلاقه.",
   "error.unsupported_media_type": "يجب إرسال الطلب بتنسيق JSON.",
   "error.cross_site": "الطلبات عبر المواقع غير مسموح بها.",
-  "error.invalid_json": "محتوى الطلب ليس JSON صالحًا."
+  "error.invalid_json": "محتوى الطلب ليس JSON صالحًا.",
+
+  "error.invalid_step": "يجب أن تكون الكمية مضاعفًا موجبًا لـ {step}.",
+  "ticket.lotSize": "يُسمح بالكسور، بخطوات قدرها {step} {symbol}.",
+  "ticket.pctBuy": "استخدم {pct} من النقد المتاح",
+  "ticket.pctSell": "بيع {pct} من {symbol} لديك"
 }

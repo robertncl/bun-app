@@ -497,3 +497,66 @@ describe('Localization & display currency', () => {
     }
   });
 });
+
+describe('Crypto markets & fractional trading', () => {
+  const COINS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT', 'LTC'];
+
+  test('the spot feed lists the major coins with a lot size and price precision', async () => {
+    const data = await (await api('/api/stocks')).json();
+    for (const sym of COINS) {
+      const q = data.find((x) => x.symbol === sym);
+      expect(q).toBeDefined();
+      expect(q.assetClass).toBe('crypto');
+      expect(q.step).toBeLessThanOrEqual(1);
+      expect(Number.isInteger(q.priceDecimals)).toBe(true);
+    }
+    const aapl = data.find((x) => x.symbol === 'AAPL');
+    expect(aapl.step).toBe(1);
+  });
+
+  test('sub-dollar coins quote beyond two decimals', async () => {
+    const doge = await (await api('/api/stocks/DOGE')).json();
+    expect(doge.priceDecimals).toBe(5);
+    // Every price sits on the 5-decimal grid.
+    for (const p of doge.history) expect(Math.round(p * 1e5) / 1e5).toBeCloseTo(p, 10);
+  });
+
+  test('crypto volume is counted in coins, not millions of units', async () => {
+    const btc = await (await api('/api/stocks/BTC')).json();
+    expect(btc.volume * btc.price).toBeLessThan(1e10);
+  });
+
+  test('buys and sells a fraction of a coin', async () => {
+    const buy = await postOrder({ symbol: 'BTC', side: 'buy', quantity: 0.0025 });
+    expect(buy.status).toBe(200);
+    const { order, portfolio } = await buy.json();
+    expect(order.quantity).toBe(0.0025);
+    expect(order.total).toBeCloseTo(order.price * 0.0025, 2);
+    expect(portfolio.holdings.find((h) => h.symbol === 'BTC').shares).toBeCloseTo(0.0025, 8);
+
+    const sell = await postOrder({ symbol: 'BTC', side: 'sell', quantity: 0.0025 });
+    expect(sell.status).toBe(200);
+    const after = (await sell.json()).portfolio;
+    // Selling the whole fractional holding removes it — no 1e-17 dust left behind.
+    expect(after.holdings.find((h) => h.symbol === 'BTC')).toBeUndefined();
+  });
+
+  test('rejects a quantity that is not a whole number of lots, with the lot size', async () => {
+    const res = await postOrder({ symbol: 'BTC', side: 'buy', quantity: 0.000015 });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'invalid_step', step: 0.00001 });
+  });
+
+  test('huge fractional quantities are judged by lot, not floating-point drift', async () => {
+    // 1,000,000 / 0.00001 isn't exactly an integer in floating point; this must
+    // still read as a valid lot count and fail on funds instead.
+    const res = await postOrder({ symbol: 'BTC', side: 'buy', quantity: 1_000_000 });
+    expect(await res.json()).toMatchObject({ code: 'insufficient_funds' });
+  });
+
+  test('shares still trade in whole units only', async () => {
+    const res = await postOrder({ symbol: 'MSFT', side: 'buy', quantity: 0.5 });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'invalid_quantity' });
+  });
+});
