@@ -127,7 +127,9 @@ describe('Trading', () => {
     expect(order.quantity).toBe(10);
     expect(order.total).toBeCloseTo(order.price * 10, 2);
 
-    expect(portfolio.cash).toBeCloseTo(before.cash - order.total, 2);
+    // Cash pays the notional plus the taker fee.
+    expect(order.fee).toBeCloseTo(order.total * 0.001, 2);
+    expect(portfolio.cash).toBeCloseTo(before.cash - order.total - order.fee, 2);
     const held = portfolio.holdings.find((h) => h.symbol === 'AAPL');
     expect(held).toBeDefined();
     expect(held.shares).toBeGreaterThanOrEqual(10);
@@ -256,8 +258,9 @@ describe('Derivatives — futures', () => {
     expect(pos.direction).toBe('long');
     expect(pos.contracts).toBe(1);
 
-    // Opening locks margin out of free cash; equity is ~unchanged at entry.
-    expect(portfolio.cash).toBeCloseTo(before.cash - order.margin, 0);
+    // Opening locks margin (plus the taker fee) out of free cash; equity is
+    // ~unchanged at entry apart from the fee.
+    expect(portfolio.cash).toBeCloseTo(before.cash - order.margin - order.fee, 0);
     expect(portfolio.marginUsed).toBeCloseTo(order.margin, 0);
   });
 
@@ -720,7 +723,8 @@ describe('Limit & stop orders', () => {
     expect(res.status).toBe(200);
     const { order, portfolio: after } = await res.json();
     expect(order).toMatchObject({ status: 'open', type: 'limit', limitPrice: limit, quantity: 10 });
-    expect(order.reserved).toBeCloseTo(limit * 10, 2);
+    // The reservation covers the notional plus the maker fee it'll pay.
+    expect(order.reserved).toBeCloseTo(limit * 10 * 1.0008, 2);
     expect(after.cash).toBeCloseTo(before.cash - order.reserved, 2);
     expect(after.reserved).toBeCloseTo(before.reserved + order.reserved, 2);
     // Reserved cash is still the account's: equity doesn't drop.
@@ -821,5 +825,68 @@ describe('Limit & stop orders', () => {
   test('market orders still default and are logged as filled market orders', async () => {
     const { order } = await (await postOrder({ symbol: 'LINK', side: 'buy', quantity: 1 })).json();
     expect(order).toMatchObject({ type: 'market', status: 'filled' });
+  });
+});
+
+describe('Trading fees', () => {
+  const portfolio = () => api('/api/portfolio').then((r) => r.json());
+  const history = () => api('/api/orders').then((r) => r.json());
+
+  test('GET /api/fees publishes the maker/taker schedule', async () => {
+    const fees = await (await api('/api/fees')).json();
+    expect(fees).toEqual({ spot: { maker: 0.0008, taker: 0.001 }, futures: { maker: 0.0002, taker: 0.0005 } });
+  });
+
+  test('market orders pay the taker fee and it is tracked', async () => {
+    const before = await portfolio();
+    const { order, portfolio: after } = await (await postOrder({ symbol: 'XRP', side: 'buy', quantity: 1000 })).json();
+    expect(order).toMatchObject({ liquidity: 'taker', feeRate: 0.001 });
+    expect(order.fee).toBeCloseTo(order.total * 0.001, 2);
+    expect(after.cash).toBeCloseTo(before.cash - order.total - order.fee, 2);
+    expect(after.feesPaid).toBeCloseTo(before.feesPaid + order.fee, 2);
+
+    // Selling pays the fee out of the proceeds.
+    const sell = await (await postOrder({ symbol: 'XRP', side: 'sell', quantity: 1000 })).json();
+    expect(sell.portfolio.cash).toBeCloseTo(after.cash + sell.order.total - sell.order.fee, 2);
+  });
+
+  test('a resting limit order fills as maker at the lower rate', async () => {
+    const { bid } = testing.touch('XRP');
+    const limit = Math.round(bid * 0.95 * 10000) / 10000;
+    const { order } = await (await postOrder({ symbol: 'XRP', side: 'buy', quantity: 500, type: 'limit', price: limit })).json();
+    const before = await portfolio();
+    testing.setPrice('XRP', limit * 0.999);
+    testing.matchOrders('XRP');
+    const fill = (await history()).find((o) => o.id === order.id);
+    expect(fill).toMatchObject({ status: 'filled', liquidity: 'maker', feeRate: 0.0008 });
+    expect(fill.fee).toBeCloseTo(fill.total * 0.0008, 2);
+    const after = await portfolio();
+    // Reservation (notional + maker fee) released and spent exactly.
+    expect(after.reserved).toBeCloseTo(before.reserved - order.reserved, 2);
+    expect(after.cash).toBeCloseTo(before.cash, 2);
+  });
+
+  test('the funds check includes the fee', async () => {
+    // Size a buy whose notional fits in cash but whose notional + fee
+    // doesn't; it must be refused. Retry if a tick moved the price.
+    let refused = false;
+    for (let attempt = 0; attempt < 5 && !refused; attempt++) {
+      const { cash } = await portfolio();
+      const { ask } = testing.touch('DOGE');
+      const qty = Math.floor(cash / ask);
+      expect(qty * ask).toBeLessThanOrEqual(cash);
+      const body = await (await postOrder({ symbol: 'DOGE', side: 'buy', quantity: qty })).json();
+      if (body.code === 'insufficient_funds') refused = true;
+      else if (body.order) await postOrder({ symbol: 'DOGE', side: 'sell', quantity: qty });
+    }
+    expect(refused).toBe(true);
+  });
+
+  test('futures trades pay the futures taker fee on notional', async () => {
+    const { order } = await (await postFuture({ symbol: 'ZW', direction: 'long', contracts: 1 })).json();
+    expect(order).toMatchObject({ liquidity: 'taker', feeRate: 0.0005 });
+    expect(order.fee).toBeCloseTo(order.price * order.multiplier * 0.0005, 2);
+    const close = await (await closeFuture({ symbol: 'ZW' })).json();
+    expect(close.order.fee).toBeGreaterThan(0);
   });
 });

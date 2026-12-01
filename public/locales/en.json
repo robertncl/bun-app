@@ -249,5 +249,11 @@
   "error.invalid_price": "Enter a price above zero.",
   "error.stop_would_trigger": "The market is already past that stop price.",
   "error.too_many_orders": "Too many open orders. Cancel some first.",
-  "error.order_not_found": "That order is no longer open."
+  "error.order_not_found": "That order is no longer open.",
+
+  "ticket.fee": "Fee · {liquidity} {rate}",
+  "fee.maker": "Maker",
+  "fee.taker": "Taker",
+  "summary.fees": "Fees paid",
+  "orders.colFee": "Fee"
 }

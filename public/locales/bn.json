@@ -249,5 +249,11 @@
   "error.invalid_price": "শূন্যের বেশি দাম লিখুন।",
   "error.stop_would_trigger": "বাজার ইতিমধ্যে ওই স্টপ মূল্য পেরিয়ে গেছে।",
   "error.too_many_orders": "অনেক বেশি খোলা অর্ডার। আগে কয়েকটি বাতিল করুন।",
-  "error.order_not_found": "ওই অর্ডারটি আর খোলা নেই।"
+  "error.order_not_found": "ওই অর্ডারটি আর খোলা নেই।",
+
+  "ticket.fee": "ফি · {liquidity} {rate}",
+  "fee.maker": "মেকার",
+  "fee.taker": "টেকার",
+  "summary.fees": "পরিশোধিত ফি",
+  "orders.colFee": "ফি"
 }

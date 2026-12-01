@@ -284,5 +284,11 @@
   "error.invalid_price": "أدخل سعرًا أكبر من الصفر.",
   "error.stop_would_trigger": "تجاوز السوق سعر الإيقاف هذا بالفعل.",
   "error.too_many_orders": "عدد الأوامر المفتوحة كبير جدًا. ألغِ بعضها أولًا.",
-  "error.order_not_found": "لم يعد هذا الأمر مفتوحًا."
+  "error.order_not_found": "لم يعد هذا الأمر مفتوحًا.",
+
+  "ticket.fee": "الرسوم · {liquidity} {rate}",
+  "fee.maker": "صانع",
+  "fee.taker": "آخذ",
+  "summary.fees": "الرسوم المدفوعة",
+  "orders.colFee": "الرسوم"
 }

@@ -29,6 +29,11 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   price. Resting orders are matched every tick (limits fill at their price, triggered stops
   at the touch), appear under **Open orders** with Cancel, and toast when they fill.
   Clicking a price in the order book pre-fills a limit order there.
+- **Maker/taker fees** — spot **0.10% taker / 0.08% maker**, futures 0.05% / 0.02%, charged in
+  USD on every fill (market orders, marketable limits and triggered stops are takers; resting
+  limits that fill are makers). Funds checks and buy reservations include the fee; the ticket
+  shows the fee and its rate, history shows each fill's fee and liquidity, and the summary
+  tracks **Fees paid**. Realized P&L is reported gross, with fees separate.
 - **Order book & trade tape** — every quote carries a bid/ask spread scaled to the
   instrument's volatility (BTC ≈ 1.75 bp, never under one price tick). The trade screen
   shows an order book (8 levels a side, cumulative depth bars, spread row; synthetic depth
@@ -104,6 +109,7 @@ The server starts on http://localhost:3000.
 | POST   | `/api/orders/cancel`   | `{ id }` — cancel a resting order and release its reservation. |
 | POST   | `/api/futures/orders`  | Open/add a futures position (long/short).                |
 | POST   | `/api/futures/close`   | Close a futures position (all, or `contracts` of it).    |
+| GET    | `/api/fees`            | Fee schedule: `{ spot: { maker, taker }, futures: { maker, taker } }` (fractions of notional). |
 | GET    | `/api/fx`              | Display-currency rates per 1 USD (`{ base, indicative, rates }`); fixed, simulated. |
 
 Error responses are `{ "error": "<English message>", "code": "<stable_code>" }`; the UI
