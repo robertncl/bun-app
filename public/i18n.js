@@ -215,8 +215,8 @@ const fmt = {
     return num(n, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: signed ? "exceptZero" : "auto" });
   },
   // A money value that must stay in USD regardless of display currency.
-  usd(n) {
-    return num(n, { style: "currency", currency: BASE_CURRENCY });
+  usd(n, { decimals = 2 } = {}) {
+    return num(n, { style: "currency", currency: BASE_CURRENCY, maximumFractionDigits: Math.max(2, decimals) });
   },
   int(n) {
     return num(n, { maximumFractionDigits: 0 });

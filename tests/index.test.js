@@ -1,4 +1,4 @@
-import { startServer } from '../src/index.js';
+import { startServer, testing } from '../src/index.js';
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 
 let server;
@@ -701,5 +701,125 @@ describe('Order book & recent trades', () => {
     expect(await getJSON('/api/orderbook/BTC?depth=51')).toMatchObject({ status: 400, body: { code: 'invalid_limit' } });
     expect(await getJSON('/api/trades/BTC?limit=0')).toMatchObject({ status: 400, body: { code: 'invalid_limit' } });
     expect((await getJSON('/api/orderbook/%E0%A4%A')).status).toBe(400);
+  });
+});
+
+describe('Limit & stop orders', () => {
+  const portfolio = () => api('/api/portfolio').then((r) => r.json());
+  const openOrders = () => api('/api/orders/open').then((r) => r.json());
+  const history = () => api('/api/orders').then((r) => r.json());
+  const cancel = (id) => api('/api/orders/cancel', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+  });
+
+  test('a limit buy below the market rests and reserves its cash', async () => {
+    const { bid } = testing.touch('LINK');
+    const limit = Math.round(bid * 0.9 * 1000) / 1000;
+    const before = await portfolio();
+    const res = await postOrder({ symbol: 'LINK', side: 'buy', quantity: 10, type: 'limit', price: limit });
+    expect(res.status).toBe(200);
+    const { order, portfolio: after } = await res.json();
+    expect(order).toMatchObject({ status: 'open', type: 'limit', limitPrice: limit, quantity: 10 });
+    expect(order.reserved).toBeCloseTo(limit * 10, 2);
+    expect(after.cash).toBeCloseTo(before.cash - order.reserved, 2);
+    expect(after.reserved).toBeCloseTo(before.reserved + order.reserved, 2);
+    // Reserved cash is still the account's: equity doesn't drop.
+    expect(Math.abs(after.equity - before.equity)).toBeLessThan(before.equity * 0.01);
+    expect((await openOrders()).some((o) => o.id === order.id)).toBe(true);
+
+    // Cancelling releases the cash and records the cancellation.
+    const c = await cancel(order.id);
+    expect(c.status).toBe(200);
+    const cancelled = await c.json();
+    expect(cancelled.order.status).toBe('cancelled');
+    expect(cancelled.portfolio.cash).toBeCloseTo(before.cash, 2);
+    expect((await openOrders()).some((o) => o.id === order.id)).toBe(false);
+    expect((await history()).find((o) => o.id === order.id).status).toBe('cancelled');
+  });
+
+  test('a resting limit buy fills at its limit when the ask comes down to it', async () => {
+    const { bid } = testing.touch('DOT');
+    const limit = Math.round(bid * 0.95 * 1000) / 1000;
+    const { order } = await (await postOrder({ symbol: 'DOT', side: 'buy', quantity: 20, type: 'limit', price: limit })).json();
+    expect(order.status).toBe('open');
+
+    testing.setPrice('DOT', limit * 0.999);   // ask now at/below the limit
+    testing.matchOrders('DOT');
+
+    expect((await openOrders()).some((o) => o.id === order.id)).toBe(false);
+    const fill = (await history()).find((o) => o.id === order.id);
+    expect(fill).toMatchObject({ status: 'filled', type: 'limit', price: limit, quantity: 20 });
+    const p = await portfolio();
+    expect(p.holdings.find((h) => h.symbol === 'DOT').shares).toBeGreaterThanOrEqual(20);
+  });
+
+  test('a marketable limit fills immediately at the touch, never worse than the limit', async () => {
+    const { ask } = testing.touch('ADA');
+    const limit = Math.round(ask * 1.05 * 10000) / 10000;
+    const { order } = await (await postOrder({ symbol: 'ADA', side: 'buy', quantity: 100, type: 'limit', price: limit })).json();
+    expect(order.status).toBe('filled');
+    expect(order.limitPrice).toBe(limit);
+    expect(order.price).toBeLessThanOrEqual(limit);
+  });
+
+  test('a limit sell reserves the units it will sell', async () => {
+    const { ask } = testing.touch('ADA');
+    const held = (await portfolio()).holdings.find((h) => h.symbol === 'ADA');
+    const qty = held.available;
+    const limit = Math.round(ask * 1.2 * 10000) / 10000;
+    const { order } = await (await postOrder({ symbol: 'ADA', side: 'sell', quantity: qty, type: 'limit', price: limit })).json();
+    expect(order.status).toBe('open');
+
+    const after = (await portfolio()).holdings.find((h) => h.symbol === 'ADA');
+    expect(after.reserved).toBeCloseTo(qty, 4);
+    expect(after.available).toBe(0);
+    // Those units can't be sold twice.
+    const again = await postOrder({ symbol: 'ADA', side: 'sell', quantity: 1 });
+    expect(await again.json()).toMatchObject({ code: 'insufficient_shares' });
+
+    testing.setPrice('ADA', limit * 1.01);    // bid now at/above the limit
+    testing.matchOrders('ADA');
+    const fill = (await history()).find((o) => o.id === order.id);
+    expect(fill).toMatchObject({ status: 'filled', price: limit });
+    expect((await portfolio()).holdings.find((h) => h.symbol === 'ADA')).toBeUndefined();
+  });
+
+  test('a stop sell triggers when the bid falls to it and fills at market', async () => {
+    await postOrder({ symbol: 'AVAX', side: 'buy', quantity: 2 });
+    const { bid } = testing.touch('AVAX');
+    const stop = Math.round(bid * 0.97 * 1000) / 1000;
+    const { order } = await (await postOrder({ symbol: 'AVAX', side: 'sell', quantity: 2, type: 'stop', stopPrice: stop })).json();
+    expect(order).toMatchObject({ status: 'open', type: 'stop', stopPrice: stop });
+
+    testing.setPrice('AVAX', stop * 0.98);    // gap through the stop
+    testing.matchOrders('AVAX');
+    const fill = (await history()).find((o) => o.id === order.id);
+    expect(fill.status).toBe('filled');
+    // Stop-market: fills at the bid after the gap, below the stop.
+    expect(fill.price).toBe(testing.touch('AVAX').bid);
+    expect(fill.price).toBeLessThan(stop);
+  });
+
+  test('rejects a stop that would trigger immediately', async () => {
+    const { bid } = testing.touch('LINK');
+    const res = await postOrder({ symbol: 'LINK', side: 'sell', quantity: 1, type: 'stop', stopPrice: bid * 1.1 });
+    expect(await res.json()).toMatchObject({ code: 'stop_would_trigger' });
+  });
+
+  test('validates order type, price and cancel id', async () => {
+    expect(await (await postOrder({ symbol: 'LINK', side: 'buy', quantity: 1, type: 'iceberg' })).json())
+      .toMatchObject({ code: 'invalid_order_type' });
+    for (const price of [0, -1, 'abc', undefined]) {
+      expect(await (await postOrder({ symbol: 'LINK', side: 'buy', quantity: 1, type: 'limit', price })).json())
+        .toMatchObject({ code: 'invalid_price' });
+    }
+    const c = await cancel(999999);
+    expect(c.status).toBe(404);
+    expect(await c.json()).toMatchObject({ code: 'order_not_found' });
+  });
+
+  test('market orders still default and are logged as filled market orders', async () => {
+    const { order } = await (await postOrder({ symbol: 'LINK', side: 'buy', quantity: 1 })).json();
+    expect(order).toMatchObject({ type: 'market', status: 'filled' });
   });
 });

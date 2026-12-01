@@ -37,6 +37,15 @@ let ticketKey = "";        // symbol|side|locale|currency the ticket markup was 
 let interval = INTERVALS.includes(readPref(PREF_INTERVAL)) ? readPref(PREF_INTERVAL) : "1m";
 let candles = { key: "", list: [] }; // candles for `${symbol}|${interval}`
 let depth = { key: "", book: null, trades: [] }; // order book + tape for `symbol`
+// Spot order type and its trigger price (limit or stop, in USD). The price is
+// re-defaulted from the touch whenever the market, side or type changes.
+const ORDER_TYPES = ["market", "limit", "stop"];
+const TYPE_LABEL = { market: "ticket.typeMarket", limit: "ticket.typeLimit", stop: "ticket.typeStop" };
+let orderType = "market";
+let triggerPx = 0;
+let triggerFor = "";
+let openOrders = [];
+let prevOpenIds = null;    // ids open at the previous poll, to notice fills
 const BOOK_LEVELS = 8;     // levels shown per side
 
 // --- formatting helpers ---------------------------------------------------
@@ -225,6 +234,7 @@ function rerenderAll() {
   ticketKey = "";
   renderHeader();
   renderPortfolio();
+  renderOpenOrders();
   renderOrders();
   renderMarketList();
   renderChart();
@@ -249,6 +259,7 @@ function renderHeader() {
         amount: fmt.money(portfolio.totalPL, { signed: true }), pct: fmt.pct(portfolio.totalPLPct) })}</div>
     </div>
     ${stat("summary.cash", fmt.money(portfolio.cash))}
+    ${portfolio.reserved > 0 ? stat("summary.reserved", fmt.money(portfolio.reserved)) : ""}
     ${stat("summary.spot", fmt.money(portfolio.marketValue))}
     ${stat("summary.margin", fmt.money(portfolio.marginUsed))}
     ${stat("summary.openPL", fmt.money(openPL, { signed: true }), plClass(openPL))}
@@ -404,8 +415,11 @@ function renderDepth() {
   }
   const { book, trades } = depth;
   const maxTotal = Math.max(book.asks.at(-1).total, book.bids.at(-1).total) || 1;
+  // On spot books a price is a button: it pre-fills a limit order there.
+  const px = (l) => isFuture(s) ? quote(s, l.price)
+    : `<button type="button" class="bt-book__px" data-price="${l.price}">${quote(s, l.price)}</button>`;
   const level = (l, kind) => `<tr class="bt-book__${kind}" style="--depth:${((l.total / maxTotal) * 100).toFixed(1)}%">
-      <td class="mn-table__num">${quote(s, l.price)}</td>
+      <td class="mn-table__num">${px(l)}</td>
       <td class="mn-table__num">${qtyCol(s, l.size)}</td>
       <td class="mn-table__num">${qtyCol(s, l.total)}</td>
     </tr>`;
@@ -425,6 +439,14 @@ function renderDepth() {
     <tbody>${label("depth.bids")}${book.bids.map((l) => level(l, "bid")).join("")}</tbody>
   </table>
   <p class="bt-card-note">${th("depth.note")}</p>`;
+  bookEl.querySelectorAll("[data-price]").forEach((b) =>
+    b.addEventListener("click", () => {
+      orderType = "limit";
+      triggerPx = Number(b.dataset.price);
+      triggerFor = [s.symbol, side, "limit"].join("|");
+      renderTicket();
+      $("trigger")?.focus();
+    }));
 
   tapeEl.innerHTML = !trades.length ? `<p class="bt-empty-card">${th("depth.noTrades")}</p>` : `<table class="mn-table bt-tape">
     <thead><tr>
@@ -450,11 +472,23 @@ function ticketSides(s) {
 function maxQty(s) {
   if (!portfolio) return 0;
   if (isFuture(s)) return Math.floor(portfolio.cash / s.marginPerContract);
-  if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.shares || 0;
+  // Units already promised to resting sell orders aren't sellable again.
+  if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.available || 0;
   return floorToStep(s, portfolio.cash / (s.ask || s.price));
 }
 
-const ticketId = () => [selected, side, i18n.locale, i18n.currency].join("|");
+const ticketId = () => [selected, side, orderType, i18n.locale, i18n.currency].join("|");
+const effType = (s) => (isFuture(s) ? "market" : orderType);
+const usdPrice = (s, v) => fmt.usd(v, { decimals: s.priceDecimals || 2 });
+
+// A sensible starting price: limits rest at the near side of the book
+// (buy at the bid, sell at the ask); stops sit 2% away from the market.
+function defaultTrigger(s) {
+  const f = 10 ** (s.priceDecimals || 2);
+  const round = (v) => Math.round(v * f) / f;
+  if (orderType === "limit") return side === "buy" ? s.bid : s.ask;
+  return round(side === "buy" ? s.ask * 1.02 : s.bid * 0.98);
+}
 
 function buildTicket() {
   const s = stocks[selected];
@@ -471,6 +505,10 @@ function buildTicket() {
     : t("ticket.contractSize", { size: s.multiplier, unit: unitLabel(s.unit) });
   const settles = i18n.currency === BASE_CURRENCY ? "" :
     ` ${th("ticket.settlesUsd", { currency: i18n.currency })}`;
+  const type = effType(s);
+  const key = [s.symbol, side, type].join("|");
+  if (type !== "market" && triggerFor !== key) { triggerPx = defaultTrigger(s); triggerFor = key; }
+  const tick = 10 ** -(s.priceDecimals || 2);
 
   card.innerHTML = `
     <div class="bt-ticket__body">
@@ -484,6 +522,14 @@ function buildTicket() {
       <button type="button" class="mn-tab" data-side="${a}" aria-pressed="${side === a}">${esc(sideLabel(a))}</button>
       <button type="button" class="mn-tab" data-side="${b}" aria-pressed="${side === b}">${esc(sideLabel(b))}</button>
     </div>
+    ${fut ? "" : `<div class="mn-tabs bt-intervals bt-otype" role="group" aria-label="${th("ticket.orderType")}">
+      ${ORDER_TYPES.map((ty) => `<button type="button" class="mn-tab" data-otype="${ty}" aria-pressed="${ty === type}">${th(TYPE_LABEL[ty])}</button>`).join("")}
+    </div>`}
+    ${type === "market" ? "" : `<div class="mn-field">
+      <label class="mn-label" for="trigger">${th(type === "limit" ? "ticket.limitPrice" : "ticket.stopPrice", { currency: BASE_CURRENCY })}</label>
+      <input id="trigger" class="mn-input" type="number" min="${tick}" step="${tick}" value="${triggerPx}" inputmode="decimal" />
+      <span class="mn-help">${th(type === "limit" ? "ticket.limitHelp" : side === "buy" ? "ticket.stopHelpBuy" : "ticket.stopHelpSell")}</span>
+    </div>`}
     <div class="mn-field">
       <label class="mn-label" for="qty">${th(fut ? "ticket.contracts" : "ticket.quantity")}</label>
       <input id="qty" class="mn-input" type="number" min="${s.step}" step="${s.step}" value="${qty}" inputmode="${frac ? "decimal" : "numeric"}" />
@@ -509,6 +555,12 @@ function buildTicket() {
 
   card.querySelectorAll("[data-side]").forEach((btn) =>
     btn.addEventListener("click", () => { side = btn.dataset.side; renderTicket(); }));
+  card.querySelectorAll("[data-otype]").forEach((btn) =>
+    btn.addEventListener("click", () => { orderType = btn.dataset.otype; renderTicket(); }));
+  $("trigger")?.addEventListener("input", (e) => {
+    triggerPx = Math.max(0, parseFloat(e.target.value) || 0);
+    updateTicket();
+  });
   card.querySelectorAll("[data-qty], [data-pct]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const cur = stocks[selected];
@@ -557,12 +609,19 @@ function updateTicket() {
 
     btn.textContent = t(side === "long" ? "ticket.btnLong" : "ticket.btnShort", { count: qty, symbol: s.symbol });
   } else {
+    const type = effType(s);
     // Market orders cross the spread: a buy pays the ask, a sell gets the bid.
-    const fill = side === "buy" ? s.ask : s.bid;
+    // Limit and stop orders are estimated at their own price.
+    const fill = type === "market" ? (side === "buy" ? s.ask : s.bid) : triggerPx;
     const total = qty * fill;
     const holding = portfolio?.holdings?.find((h) => h.symbol === s.symbol);
     const after = cash - total;
-    est.innerHTML = row(side === "buy" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, fill, { withSymbol: true })) + (side === "buy"
+    const priceRow = type === "market"
+      ? row(side === "buy" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, fill, { withSymbol: true }))
+      : row(type === "limit" ? "ticket.limitPrice" : "ticket.stopPrice", usdPrice(s, fill), "", { currency: BASE_CURRENCY });
+    const holdRow = type === "market" ? "" : row("ticket.onHold",
+      side === "buy" ? fmt.money(total) : th("ticket.holdQty", { count: qtyText(s, qty), symbol: s.symbol }));
+    est.innerHTML = priceRow + holdRow + (side === "buy"
       ? `<div><dt>${th("ticket.estCost")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
         row("ticket.cashAfter", `<span class="${after < 0 ? "down" : ""}">${fmt.money(after)}</span>`, "bt-rule")
       : `<div><dt>${th("ticket.estProceeds")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
@@ -574,9 +633,12 @@ function updateTicket() {
       heldEl.hidden = false;
     } else heldEl.hidden = true;
 
-    btn.textContent = t(side === "buy" ? "ticket.btnBuy" : "ticket.btnSell", { count: qty, symbol: s.symbol });
+    const btnKey = type === "market" ? (side === "buy" ? "ticket.btnBuy" : "ticket.btnSell")
+      : type === "limit" ? (side === "buy" ? "ticket.btnLimitBuy" : "ticket.btnLimitSell")
+      : (side === "buy" ? "ticket.btnStopBuy" : "ticket.btnStopSell");
+    btn.textContent = t(btnKey, { count: qty, symbol: s.symbol, price: usdPrice(s, fill) });
   }
-  btn.disabled = qty <= 0;
+  btn.disabled = qty <= 0 || (effType(s) !== "market" && !(triggerPx > 0));
 }
 
 // --- your position in the selected instrument ------------------------------
@@ -651,23 +713,86 @@ async function submitOrder() {
   const btn = $("place-order");
   if (btn) btn.disabled = true;
 
+  const type = effType(s);
   try {
     const { res, data } = isFuture(s)
       ? await postJSON("/api/futures/orders", { symbol: selected, direction: side, contracts: qty })
-      : await postJSON("/api/orders", { symbol: selected, side, quantity: qty });
+      : await postJSON("/api/orders", {
+          symbol: selected, side, quantity: qty, type,
+          ...(type === "limit" && { price: triggerPx }),
+          ...(type === "stop" && { stopPrice: triggerPx }),
+        });
     if (!res.ok) { toast(errorText(data, "toast.rejected"), true); return; }
     portfolio = data.portfolio;
     const o = data.order;
-    const price = quote(s, o.price, { withSymbol: true });
-    toast(isFuture(s)
-      ? t(side === "long" ? "toast.filledLong" : "toast.filledShort", { count: o.contracts, symbol: o.symbol, price })
-      : t(o.side === "buy" ? "toast.filledBuy" : "toast.filledSell", { count: o.quantity, symbol: o.symbol, price }));
+    if (o.status === "open") {
+      toast(t(o.type === "limit" ? "toast.placedLimit" : "toast.placedStop", {
+        side: sideLabel(o.side), count: o.quantity, symbol: o.symbol, price: usdPrice(s, o.limitPrice ?? o.stopPrice) }));
+    } else {
+      const price = quote(s, o.price, { withSymbol: true });
+      toast(isFuture(s)
+        ? t(side === "long" ? "toast.filledLong" : "toast.filledShort", { count: o.contracts, symbol: o.symbol, price })
+        : t(o.side === "buy" ? "toast.filledBuy" : "toast.filledSell", { count: o.quantity, symbol: o.symbol, price }));
+    }
     await refresh();
   } catch {
     toast(t("toast.network"), true);
   } finally {
     if (btn) btn.disabled = qty <= 0;
   }
+}
+
+async function cancelOrder(id) {
+  try {
+    const { res, data } = await postJSON("/api/orders/cancel", { id });
+    if (!res.ok) { toast(errorText(data, "toast.cancelFailed"), true); return; }
+    portfolio = data.portfolio;
+    toast(t("toast.cancelled"));
+    await refresh();
+  } catch {
+    toast(t("toast.cancelFailed"), true);
+  }
+}
+
+// --- open orders ------------------------------------------------------
+function renderOpenOrders() {
+  const body = $("open-body");
+  $("open-meta").textContent = openOrders.length ? t("open.meta", { count: openOrders.length }) : "";
+  if (!openOrders.length) { body.innerHTML = `<p class="bt-empty-card">${th("open.empty")}</p>`; return; }
+  body.innerHTML = tableHTML(
+    [["open.colPlaced"], ["orders.colOrder"], ["open.colType"], ["orders.colQty", 1], ["open.colPrice", 1], ["open.colHeld", 1], [null]],
+    openOrders.map((o) => {
+      const inst = stocks[o.symbol] || { kind: "spot" };
+      const held = o.side === "buy" ? fmt.money(o.reserved) : `${qtyText(inst, o.reserved)} ${esc(o.symbol)}`;
+      return `<tr>
+        <td class="bt-time">${fmt.time(o.createdAt)}</td>
+        <td><strong>${esc(sideLabel(o.side))}</strong> <span class="mono">${esc(o.symbol)}</span></td>
+        <td>${th(TYPE_LABEL[o.type])}</td>
+        <td class="mn-table__num">${qtyText(inst, o.quantity)}</td>
+        <td class="mn-table__num">${quote(inst, o.limitPrice ?? o.stopPrice)}</td>
+        <td class="mn-table__num">${held}</td>
+        <td class="bt-actions"><button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-cancel="${o.id}">${th("open.cancel")}</button></td>
+      </tr>`;
+    }));
+  body.querySelectorAll("[data-cancel]").forEach((b) =>
+    b.addEventListener("click", () => cancelOrder(Number(b.dataset.cancel))));
+}
+
+// Toast resting orders that filled (or were rejected) since the last poll.
+function noticeFills(open, history) {
+  const openIds = new Set(open.map((o) => o.id));
+  if (prevOpenIds) {
+    for (const o of history) {
+      if (!prevOpenIds.has(o.id) || openIds.has(o.id)) continue;
+      const inst = stocks[o.symbol] || { kind: "spot" };
+      if (o.status === "filled") {
+        toast(t("toast.orderFilled", { side: sideLabel(o.side), count: o.quantity, symbol: o.symbol, price: quote(inst, o.price, { withSymbol: true }) }));
+      } else if (o.status === "rejected") {
+        toast(t("toast.orderRejected", { count: o.quantity, symbol: o.symbol }), true);
+      }
+    }
+  }
+  prevOpenIds = openIds;
 }
 
 async function closePosition(symbol, kind) {
@@ -679,11 +804,12 @@ async function closePosition(symbol, kind) {
       toast(t("toast.closed", { count: data.order.contracts, symbol, pl: fmt.money(data.order.realizedPL, { signed: true }) }));
     } else {
       const h = portfolio?.holdings?.find((x) => x.symbol === symbol);
-      if (!h) return;
-      const { res, data } = await postJSON("/api/orders", { symbol, side: "sell", quantity: h.shares });
+      if (!h || !(h.available > 0)) return;
+      // Units promised to resting sell orders stay put; close the rest.
+      const { res, data } = await postJSON("/api/orders", { symbol, side: "sell", quantity: h.available });
       if (!res.ok) { toast(errorText(data, "toast.sellFailed"), true); return; }
       portfolio = data.portfolio;
-      toast(t("toast.filledSell", { count: h.shares, symbol, price: quote(stocks[symbol], data.order.price, { withSymbol: true }) }));
+      toast(t("toast.filledSell", { count: h.available, symbol, price: quote(stocks[symbol], data.order.price, { withSymbol: true }) }));
     }
     await refresh();
   } catch {
@@ -703,8 +829,8 @@ function tableHTML(head, rows) {
 
 const instrumentCell = (symbol, name) =>
   `<td><button class="bt-row-btn" data-symbol="${esc(symbol)}"><span class="mono">${esc(symbol)}</span><span class="bt-row-name">${esc(name)}</span></button></td>`;
-const closeCell = (symbol, kind) =>
-  `<td class="bt-actions"><button type="button" class="mn-btn mn-btn--${kind === "future" ? "secondary" : "ghost"} mn-btn--sm" data-close="${esc(symbol)}" data-kind="${kind}">${th("side.close")}</button></td>`;
+const closeCell = (symbol, kind, disabled = false) =>
+  `<td class="bt-actions"><button type="button" class="mn-btn mn-btn--${kind === "future" ? "secondary" : "ghost"} mn-btn--sm" data-close="${esc(symbol)}" data-kind="${kind}"${disabled ? " disabled" : ""}>${th("side.close")}</button></td>`;
 
 function wireTable(body) {
   body.querySelectorAll(".bt-row-btn").forEach((b) =>
@@ -726,13 +852,15 @@ function renderPortfolio() {
        ["holding.value", 1], ["holding.unrealized", 1], [null]],
       holdings.map((h) => {
         const inst = stocks[h.symbol] || { kind: "spot" };
+        const onHold = h.reserved > 0
+          ? `<span class="bt-row-name">${th("holding.inOrders", { count: qtyText(inst, h.reserved) })}</span>` : "";
         return `<tr>${instrumentCell(h.symbol, h.name)}
-          <td class="mn-table__num">${qtyText(inst, h.shares)}</td>
+          <td class="mn-table__num">${qtyText(inst, h.shares)}${onHold}</td>
           <td class="mn-table__num">${quote(inst, h.avgCost)}</td>
           <td class="mn-table__num">${quote(inst, h.price)}</td>
           <td class="mn-table__num bt-pl">${fmt.money(h.marketValue)}</td>
           <td class="mn-table__num bt-pl${plClass(h.unrealizedPL)}">${fmt.money(h.unrealizedPL, { signed: true })}</td>
-          ${closeCell(h.symbol, "spot")}</tr>`;
+          ${closeCell(h.symbol, "spot", !(h.available > 0))}</tr>`;
       }));
   wireTable(spot);
 
@@ -766,17 +894,20 @@ function orderRow(o) {
       ? `<span class="${plClass(o.realizedPL).trim()}">${th("orders.realized", { amount: fmt.money(o.realizedPL, { signed: true }) })}</span>`
       : th("positions.margin", { amount: fmt.money(o.margin) });
   } else {
-    label = sideLabel(o.side);
-    total = fmt.money(o.total);
+    label = sideLabel(o.side) + (o.type && o.type !== "market" ? " · " + t(TYPE_LABEL[o.type]) : "");
+    total = o.status === "filled" ? fmt.money(o.total) : "—";
   }
   const q = o.kind === "future" ? o.contracts : o.quantity;
+  const status = o.status === "cancelled" ? `<span class="mn-badge">${th("orders.cancelled")}</span>`
+    : o.status === "rejected" ? `<span class="mn-badge">${th("orders.rejected")}</span>`
+    : `<span class="mn-badge mn-badge--success">${ICON_CHECK}${th("orders.filled")}</span>`;
   return `<tr>
     <td class="bt-time">${fmt.time(o.timestamp)}</td>
     <td><strong>${esc(label)}</strong> <span class="mono">${esc(o.symbol)}</span></td>
     <td class="mn-table__num">${qtyText(stocks[o.symbol], q)}</td>
-    <td class="mn-table__num">${quote(stocks[o.symbol] || { kind: o.kind }, o.price)}</td>
+    <td class="mn-table__num">${o.price === undefined ? "—" : quote(stocks[o.symbol] || { kind: o.kind }, o.price)}</td>
     <td class="mn-table__num">${total}</td>
-    <td><span class="mn-badge mn-badge--success">${ICON_CHECK}${th("orders.filled")}</span></td>
+    <td>${status}</td>
   </tr>`;
 }
 
@@ -815,11 +946,12 @@ async function refresh() {
     const want = sym ? candleKey(sym) : "";
     const get = (u) => fetch(u).then((r) => r.json());
     const [bookURL, tapeURL] = sym ? depthURLs(sym) : [];
-    const [s, f, p, o, c, book, tape] = await Promise.all([
+    const [s, f, p, o, open, c, book, tape] = await Promise.all([
       get("/api/stocks"),
       get("/api/futures"),
       get("/api/portfolio"),
       get("/api/orders"),
+      get("/api/orders/open"),
       sym ? get(candlesURL(sym)) : null,
       sym ? get(bookURL) : null,
       sym ? get(tapeURL) : null,
@@ -833,9 +965,12 @@ async function refresh() {
     f.forEach((q) => (stocks[q.symbol] = q));
     portfolio = p;
     orders = o;
+    openOrders = open;
+    noticeFills(open, o);
 
     renderHeader();
     renderPortfolio();
+    renderOpenOrders();
     renderOrders();
 
     if (!selected) selectStock(s[0]?.symbol);

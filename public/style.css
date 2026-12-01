@@ -293,6 +293,16 @@
 .bt-book__last { font-size: 18px; font-weight: 700; margin-inline-end: var(--mn-space-3); }
 .bt-book__gap { color: var(--mn-ink-3); }
 .bt-tape__own td { font-weight: 700; }
+/* Spot books: each price is a button that pre-fills a limit order. */
+.bt-book__px {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.bt-book__px:hover { color: var(--mn-blue); text-decoration: underline; }
 
 /* ---------- Ticket ---------- */
 .bt-ticket { flex: 1 1 320px; }
@@ -321,6 +331,7 @@
 
 .bt-ticket .mn-label { color: var(--mn-ink-2); }
 .bt-ticket .mn-input { width: 100%; font-weight: 600; }
+.bt-otype { margin-top: var(--mn-space-1); }
 .bt-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .bt-quick .mn-btn + .mn-btn { border-inline-start: 0; }
 .bt-estimate {
