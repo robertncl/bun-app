@@ -319,5 +319,22 @@
   "toast.liquidated": "تمت تصفية مركزك في {symbol} ({count})؛ وخُسر هامشه البالغ {amount}.",
   "summary.funding": "التمويل",
   "error.invalid_leverage": "يجب أن تكون الرافعة عددًا صحيحًا من 1 إلى 50.",
-  "error.leverage_mismatch": "يستخدم هذا المركز بالفعل رافعة {leverage}."
+  "error.leverage_mismatch": "يستخدم هذا المركز بالفعل رافعة {leverage}.",
+
+  "tabs.fav": "★ المفضلة",
+  "markets.colFav": "مفضّل",
+  "markets.star": "إضافة {symbol} إلى المفضلة",
+  "markets.unstar": "إزالة {symbol} من المفضلة",
+  "markets.noFavorites": "لا توجد مفضلة بعد. اضغط ☆ بجانب أي سوق لتثبيته هنا.",
+  "alerts.title": "تنبيهات الأسعار",
+  "alerts.price": "نبّهني عندما يصل {symbol} إلى ({currency})",
+  "alerts.add": "إضافة تنبيه",
+  "alerts.empty": "لا توجد تنبيهات. حدّد سعرًا وسيخبرك BunTrade عندما يبلغه السوق.",
+  "alerts.above": "{symbol} يرتفع إلى {price}",
+  "alerts.below": "{symbol} ينخفض إلى {price}",
+  "alerts.remove": "إزالة التنبيه: {condition}",
+  "alerts.set": "تم ضبط تنبيه سعر",
+  "alerts.note": "تُحفظ التنبيهات في هذا المتصفح وتعمل أثناء فتح BunTrade.",
+  "toast.alertAdded": "تم ضبط التنبيه: {condition}.",
+  "toast.alertHit": "تنبيه سعر: بلغ {symbol} {price}."
 }

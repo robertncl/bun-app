@@ -181,6 +181,21 @@
 .bt-market-table :is(th, td):first-child { padding-inline-start: var(--mn-space-2); }
 .bt-market-table :is(th, td):last-child { padding-inline-end: var(--mn-space-2); }
 .bt-col-spark { width: 72px; padding-inline: 0 !important; }
+.bt-col-star { width: 32px; padding-inline: 0 !important; }
+.bt-star {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mn-ink-3);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.bt-star[aria-pressed="true"] { color: var(--mn-ink); }
+.bt-star:hover { color: var(--mn-blue); }
+.bt-bell { flex: none; color: var(--mn-ink-2); }
 .bt-col-price { width: 112px; }
 .bt-market-table tbody tr { cursor: pointer; }
 .bt-market-table td { padding-block: var(--mn-space-2); }
@@ -388,6 +403,22 @@
   min-height: 44px;
   font-weight: 600;
   align-self: flex-start;
+}
+
+/* ---------- Price alerts ---------- */
+.bt-alerts { flex: 1 1 320px; display: flex; flex-direction: column; gap: var(--mn-space-3); }
+.bt-alerts[hidden] { display: none; }
+.bt-alerts__form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--mn-space-2); }
+.bt-alerts__form .mn-field { flex: 1 1 180px; }
+.bt-alerts__form .mn-input { width: 100%; }
+.bt-alerts__list { margin: 0; padding: 0; list-style: none; border-top: var(--mn-stroke-hair) solid var(--mn-rule); }
+.bt-alerts__list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--mn-space-3);
+  padding-block: var(--mn-space-2);
+  border-bottom: var(--mn-stroke-hair) solid var(--mn-rule);
 }
 
 /* ---------- Positions + orders tables ---------- */

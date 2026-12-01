@@ -284,5 +284,22 @@
   "toast.liquidated": "Ваша позиция {symbol} ({count}) ликвидирована; маржа {amount} потеряна.",
   "summary.funding": "Финансирование",
   "error.invalid_leverage": "Плечо должно быть целым числом от 1 до 50.",
-  "error.leverage_mismatch": "Эта позиция уже использует плечо {leverage}."
+  "error.leverage_mismatch": "Эта позиция уже использует плечо {leverage}.",
+
+  "tabs.fav": "★ Избранное",
+  "markets.colFav": "Избранное",
+  "markets.star": "Добавить {symbol} в избранное",
+  "markets.unstar": "Убрать {symbol} из избранного",
+  "markets.noFavorites": "Избранного пока нет. Нажмите ☆ рядом с рынком, чтобы закрепить его здесь.",
+  "alerts.title": "Ценовые оповещения",
+  "alerts.price": "Оповестить, когда {symbol} достигнет ({currency})",
+  "alerts.add": "Добавить",
+  "alerts.empty": "Оповещений нет. Укажите цену — BunTrade сообщит, когда рынок её достигнет.",
+  "alerts.above": "{symbol} вырастет до {price}",
+  "alerts.below": "{symbol} упадёт до {price}",
+  "alerts.remove": "Удалить оповещение: {condition}",
+  "alerts.set": "Оповещение установлено",
+  "alerts.note": "Оповещения хранятся в этом браузере и срабатывают, пока BunTrade открыт.",
+  "toast.alertAdded": "Оповещение создано: {condition}.",
+  "toast.alertHit": "Ценовое оповещение: {symbol} достиг {price}."
 }

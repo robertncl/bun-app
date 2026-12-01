@@ -20,7 +20,7 @@
 
 const POLL_MS = 2000;
 
-const ASSET_TABS = ["all", "equity", "crypto", "perp", "commodity", "future"];
+const ASSET_TABS = ["fav", "all", "equity", "crypto", "perp", "commodity", "future"];
 const PERP_LEVERAGES = [1, 2, 3, 5, 10, 20, 25, 50];
 const INTERVALS = ["1m", "5m", "15m", "1h", "4h"];
 const CANDLE_COUNT = 90;
@@ -34,6 +34,23 @@ let side = "buy";          // buy/sell for spot, long/short for futures
 let qty = 1;
 let searchTerm = "";
 let assetFilter = "all";
+
+// Watchlist and price alerts are per-viewer preferences, kept in this
+// browser like the language and interval (the trading account is shared).
+// readPref/writePref already guard against unavailable storage; a corrupt
+// or hand-edited value is filtered back to something valid.
+const PREF_FAVS = "bt.favorites";
+const PREF_ALERTS = "bt.alerts";
+function readJSONPref(key, fallback) {
+  try { return JSON.parse(readPref(key)) ?? fallback; } catch { return fallback; }
+}
+let favorites = new Set([].concat(readJSONPref(PREF_FAVS, [])).filter((x) => typeof x === "string"));
+// { id, symbol, price (USD), dir: "above" | "below" }
+let alerts = [].concat(readJSONPref(PREF_ALERTS, [])).filter((a) =>
+  a && typeof a.symbol === "string" && Number(a.price) > 0 && (a.dir === "above" || a.dir === "below"));
+let alertPx = "";
+const saveFavorites = () => writePref(PREF_FAVS, JSON.stringify([...favorites]));
+const saveAlerts = () => writePref(PREF_ALERTS, JSON.stringify(alerts));
 let ticketKey = "";        // symbol|side|locale|currency the ticket markup was built for
 let interval = INTERVALS.includes(readPref(PREF_INTERVAL)) ? readPref(PREF_INTERVAL) : "1m";
 let candles = { key: "", list: [] }; // candles for `${symbol}|${interval}`
@@ -128,6 +145,7 @@ function errorText(data, fallbackKey) {
 
 // --- icons (inline, 24px grid, 2px round stroke, currentColor) -------------
 const ICON_INFO = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`;
+const ICON_BELL = `<svg class="bt-bell" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>`;
 const ICON_CHECK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
 
 // --- charts (dependency-free SVG polylines, no fill) -----------------------
@@ -259,6 +277,7 @@ function rerenderAll() {
   renderChart();
   renderDepth();
   renderTicket();
+  renderAlerts();
 }
 
 // --- app bar + account summary ------------------------------------------
@@ -321,7 +340,7 @@ function renderTabs() {
 function visibleStocks() {
   const term = searchTerm.trim().toUpperCase();
   return Object.values(stocks)
-    .filter((s) => assetFilter === "all" || s.assetClass === assetFilter)
+    .filter((s) => assetFilter === "all" || (assetFilter === "fav" ? favorites.has(s.symbol) : s.assetClass === assetFilter))
     .filter((s) => !term || s.symbol.includes(term) || s.name.toUpperCase().includes(term))
     .sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
@@ -330,10 +349,15 @@ function rowHTML(s) {
   const tag = isFuture(s) ? `<span class="mn-badge bt-tag">${lev(s.leverage)}</span>`
     : isPerp(s) ? `<span class="mn-badge bt-tag">${th("perp.tag")}</span>` : "";
   const sel = s.symbol === selected;
+  const fav = favorites.has(s.symbol);
+  const bell = alerts.some((a) => a.symbol === s.symbol)
+    ? `${ICON_BELL}<span class="sr-only">${th("alerts.set")}</span>` : "";
   return `<tr data-symbol="${esc(s.symbol)}" aria-selected="${sel}">
+    <td class="bt-col-star"><button type="button" class="bt-star" data-star="${esc(s.symbol)}" aria-pressed="${fav}"
+      aria-label="${th(fav ? "markets.unstar" : "markets.star", { symbol: s.symbol })}">${fav ? "★" : "☆"}</button></td>
     <td>
       <button class="bt-row-btn" data-symbol="${esc(s.symbol)}"${sel ? ' aria-current="true"' : ""}>
-        <span class="bt-sym-line"><span class="mono">${esc(s.symbol)}</span>${tag}</span>
+        <span class="bt-sym-line"><span class="mono">${esc(s.symbol)}</span>${tag}${bell}</span>
         <span class="bt-row-name">${esc(s.name)}</span>
       </button>
     </td>
@@ -353,10 +377,96 @@ function renderMarketList() {
     : t("markets.countFiltered", { shown: items.length, total });
   $("col-price").textContent = t("markets.colPrice", { currency: i18n.currency });
   const list = $("market-list");
-  list.innerHTML = items.map(rowHTML).join("") ||
-    `<tr><td colspan="3" class="bt-empty">${th("markets.noMatch", { term: searchTerm.trim() })}</td></tr>`;
+  const empty = assetFilter === "fav" && !favorites.size && !searchTerm.trim()
+    ? th("markets.noFavorites") : th("markets.noMatch", { term: searchTerm.trim() });
+  list.innerHTML = items.map(rowHTML).join("") || `<tr><td colspan="4" class="bt-empty">${empty}</td></tr>`;
   list.querySelectorAll("tr[data-symbol]").forEach((r) =>
     r.addEventListener("click", () => selectStock(r.dataset.symbol)));
+  list.querySelectorAll("[data-star]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.stopPropagation(); // starring isn't selecting
+      const sym = b.dataset.star;
+      favorites.has(sym) ? favorites.delete(sym) : favorites.add(sym);
+      saveFavorites();
+      renderMarketList();
+    }));
+}
+
+// --- price alerts ------------------------------------------------------
+// One-shot alerts on the selected market. The direction is set by where the
+// target sits against the current price; each poll checks every alert and
+// fires (toast, plus a browser notification if allowed and the tab is in the
+// background) when the price reaches it.
+const alertText = (a) => {
+  const inst = stocks[a.symbol] || {};
+  return t(a.dir === "above" ? "alerts.above" : "alerts.below", { symbol: a.symbol, price: usdPrice(inst, a.price) });
+};
+
+function renderAlerts() {
+  const s = stocks[selected];
+  const card = $("alerts-card");
+  if (!s) { card.hidden = true; return; }
+  card.hidden = false;
+  const tick = 10 ** -(s.priceDecimals || 2);
+  card.innerHTML = `
+    <h2 id="alerts-h" class="bt-card-title">${th("alerts.title")}</h2>
+    <form class="bt-alerts__form" novalidate>
+      <div class="mn-field">
+        <label class="mn-label" for="alert-px">${th("alerts.price", { symbol: s.symbol, currency: BASE_CURRENCY })}</label>
+        <input id="alert-px" class="mn-input" type="number" min="${tick}" step="${tick}" inputmode="decimal" value="${esc(alertPx)}" />
+      </div>
+      <button type="submit" class="mn-btn mn-btn--secondary">${th("alerts.add")}</button>
+    </form>
+    ${alerts.length ? `<ul class="bt-alerts__list">${alerts.map((a) => `<li>
+        <span>${esc(alertText(a))}</span>
+        <button type="button" class="mn-btn mn-btn--ghost mn-btn--sm" data-remove-alert="${a.id}"
+          aria-label="${th("alerts.remove", { condition: alertText(a) })}">${th("open.cancel")}</button>
+      </li>`).join("")}</ul>` : `<p class="bt-empty-card">${th("alerts.empty")}</p>`}
+    <p class="bt-card-note">${th("alerts.note")}</p>`;
+
+  $("alert-px").addEventListener("input", (e) => (alertPx = e.target.value));
+  card.querySelector("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    addAlert(s, Number(alertPx));
+  });
+  card.querySelectorAll("[data-remove-alert]").forEach((b) =>
+    b.addEventListener("click", () => {
+      alerts = alerts.filter((a) => String(a.id) !== b.dataset.removeAlert);
+      saveAlerts();
+      renderAlerts();
+      renderMarketList();
+    }));
+}
+
+function addAlert(s, price) {
+  if (!(price > 0)) { toast(t("error.invalid_price"), true); return; }
+  const a = { id: Date.now(), symbol: s.symbol, price, dir: price >= s.price ? "above" : "below" };
+  alerts.push(a);
+  saveAlerts();
+  alertPx = "";
+  toast(t("toast.alertAdded", { condition: alertText(a) }));
+  // Notifications need a user gesture to ask; adding an alert is one.
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+  renderAlerts();
+  renderMarketList();
+}
+
+function checkAlerts() {
+  const hit = alerts.filter((a) => {
+    const s = stocks[a.symbol];
+    return s && (a.dir === "above" ? s.price >= a.price : s.price <= a.price);
+  });
+  if (!hit.length) return;
+  alerts = alerts.filter((a) => !hit.includes(a));
+  saveAlerts();
+  for (const a of hit) {
+    const msg = t("toast.alertHit", { symbol: a.symbol, price: quote(stocks[a.symbol], stocks[a.symbol].price, { withSymbol: true }) });
+    toast(msg);
+    if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
+      try { new Notification("BunTrade", { body: msg }); } catch { /* not supported here */ }
+    }
+  }
+  renderAlerts();
 }
 
 // --- chart card ------------------------------------------------------
@@ -784,7 +894,7 @@ function selectStock(symbol) {
   renderMarketList();
   renderChart();
   renderTicket();
-  if (changed) { renderDepth(); loadCandles(); loadDepth(); }
+  if (changed) { alertPx = ""; renderAlerts(); renderDepth(); loadCandles(); loadDepth(); }
 }
 
 // --- trading ---------------------------------------------------------
@@ -1103,6 +1213,7 @@ async function refresh() {
     orders = o;
     openOrders = open;
     noticeFills(open, o);
+    checkAlerts();
 
     renderHeader();
     renderPortfolio();

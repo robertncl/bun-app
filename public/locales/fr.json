@@ -284,5 +284,22 @@
   "toast.liquidated": "Votre position {symbol} ({count}) a été liquidée ; sa marge de {amount} est perdue.",
   "summary.funding": "Financement",
   "error.invalid_leverage": "Le levier doit être un nombre entier de 1 à 50.",
-  "error.leverage_mismatch": "Cette position utilise déjà un levier {leverage}."
+  "error.leverage_mismatch": "Cette position utilise déjà un levier {leverage}.",
+
+  "tabs.fav": "★ Favoris",
+  "markets.colFav": "Favori",
+  "markets.star": "Ajouter {symbol} aux favoris",
+  "markets.unstar": "Retirer {symbol} des favoris",
+  "markets.noFavorites": "Aucun favori pour l’instant. Touchez ☆ à côté d’un marché pour l’épingler ici.",
+  "alerts.title": "Alertes de prix",
+  "alerts.price": "Alerter quand {symbol} atteint ({currency})",
+  "alerts.add": "Ajouter l’alerte",
+  "alerts.empty": "Aucune alerte. Fixez un prix et BunTrade vous préviendra quand le marché l’atteindra.",
+  "alerts.above": "{symbol} monte à {price}",
+  "alerts.below": "{symbol} descend à {price}",
+  "alerts.remove": "Supprimer l’alerte : {condition}",
+  "alerts.set": "Alerte de prix active",
+  "alerts.note": "Les alertes sont gardées dans ce navigateur et se déclenchent tant que BunTrade est ouvert.",
+  "toast.alertAdded": "Alerte créée : {condition}.",
+  "toast.alertHit": "Alerte de prix : {symbol} a atteint {price}."
 }

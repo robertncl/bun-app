@@ -284,5 +284,22 @@
   "toast.liquidated": "आपकी {symbol} पोज़िशन ({count}) लिक्विडेट हो गई; उसका {amount} मार्जिन चला गया।",
   "summary.funding": "फंडिंग",
   "error.invalid_leverage": "लीवरेज 1 से 50 के बीच पूर्ण संख्या होना चाहिए।",
-  "error.leverage_mismatch": "यह पोज़िशन पहले से {leverage} लीवरेज पर है।"
+  "error.leverage_mismatch": "यह पोज़िशन पहले से {leverage} लीवरेज पर है।",
+
+  "tabs.fav": "★ पसंदीदा",
+  "markets.colFav": "पसंदीदा",
+  "markets.star": "{symbol} को पसंदीदा में जोड़ें",
+  "markets.unstar": "{symbol} को पसंदीदा से हटाएँ",
+  "markets.noFavorites": "अभी कोई पसंदीदा नहीं। किसी बाज़ार के पास ☆ दबाकर उसे यहाँ जोड़ें।",
+  "alerts.title": "मूल्य अलर्ट",
+  "alerts.price": "{symbol} इस मूल्य पर पहुँचे तो अलर्ट करें ({currency})",
+  "alerts.add": "अलर्ट जोड़ें",
+  "alerts.empty": "कोई अलर्ट नहीं। एक मूल्य सेट करें, बाज़ार वहाँ पहुँचने पर BunTrade बताएगा।",
+  "alerts.above": "{symbol} {price} तक बढ़े",
+  "alerts.below": "{symbol} {price} तक गिरे",
+  "alerts.remove": "अलर्ट हटाएँ: {condition}",
+  "alerts.set": "मूल्य अलर्ट सेट है",
+  "alerts.note": "अलर्ट इसी ब्राउज़र में रहते हैं और BunTrade खुला होने पर चलते हैं।",
+  "toast.alertAdded": "अलर्ट सेट: {condition}।",
+  "toast.alertHit": "मूल्य अलर्ट: {symbol} {price} पर पहुँचा।"
 }
