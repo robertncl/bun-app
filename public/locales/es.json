@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"one": "{count} vela · {interval}", "other": "{count} velas · {interval}"},
 
   "error.invalid_interval": "Intervalo de velas no admitido.",
-  "error.invalid_limit": "Número de velas solicitado fuera de rango."
+  "error.invalid_limit": "Número de velas solicitado fuera de rango.",
+
+  "depth.book": "Libro de órdenes",
+  "depth.trades": "Operaciones recientes",
+  "depth.asks": "Ventas (ask)",
+  "depth.bids": "Compras (bid)",
+  "depth.colSize": "Cantidad ({symbol})",
+  "depth.colTotal": "Acumulado ({symbol})",
+  "depth.spread": "Diferencial {amount} ({pct})",
+  "depth.note": "Las órdenes a mercado compran al mejor precio de venta y venden al mejor precio de compra.",
+  "depth.you": "Tú",
+  "depth.noTrades": "Aún no hay operaciones.",
+  "depth.points": "pts",
+  "ticket.bestAsk": "Mejor precio de venta",
+  "ticket.bestBid": "Mejor precio de compra"
 }

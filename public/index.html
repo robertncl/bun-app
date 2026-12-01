@@ -67,6 +67,17 @@
       <div class="bt-trade-main">
         <section class="mn-card bt-card bt-chart" id="chart-card" aria-live="off" aria-labelledby="chart-h"></section>
 
+        <section class="mn-card bt-card bt-depth" id="depth-card" aria-live="off">
+          <div class="bt-depth__panel" role="region" aria-labelledby="book-h">
+            <h2 id="book-h" class="bt-depth__title" data-i18n="depth.book">Order book</h2>
+            <div id="book-body"></div>
+          </div>
+          <div class="bt-depth__panel" role="region" aria-labelledby="tape-h">
+            <h2 id="tape-h" class="bt-depth__title" data-i18n="depth.trades">Recent trades</h2>
+            <div id="tape-body"></div>
+          </div>
+        </section>
+
         <div class="bt-trade-sub">
           <section class="mn-card bt-card bt-ticket" id="trade-card" aria-labelledby="ticket-h"></section>
           <section class="mn-card bt-card bt-holding" id="holding-card" aria-labelledby="holding-h"></section>

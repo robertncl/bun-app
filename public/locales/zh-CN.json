@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"other": "{count} 根K线 · {interval}"},
 
   "error.invalid_interval": "不支持的K线周期。",
-  "error.invalid_limit": "请求的K线数量超出范围。"
+  "error.invalid_limit": "请求的K线数量超出范围。",
+
+  "depth.book": "订单簿",
+  "depth.trades": "最新成交",
+  "depth.asks": "卖盘",
+  "depth.bids": "买盘",
+  "depth.colSize": "数量（{symbol}）",
+  "depth.colTotal": "累计（{symbol}）",
+  "depth.spread": "价差 {amount}（{pct}）",
+  "depth.note": "市价单以最优卖价买入、以最优买价卖出。",
+  "depth.you": "我的",
+  "depth.noTrades": "暂无成交。",
+  "depth.points": "点",
+  "ticket.bestAsk": "最优卖价",
+  "ticket.bestBid": "最优买价"
 }

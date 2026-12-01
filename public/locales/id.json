@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"other": "{count} candle · {interval}"},
 
   "error.invalid_interval": "Interval candle tidak didukung.",
-  "error.invalid_limit": "Jumlah candle yang diminta di luar batas."
+  "error.invalid_limit": "Jumlah candle yang diminta di luar batas.",
+
+  "depth.book": "Buku order",
+  "depth.trades": "Transaksi terbaru",
+  "depth.asks": "Ask · penjual",
+  "depth.bids": "Bid · pembeli",
+  "depth.colSize": "Jumlah ({symbol})",
+  "depth.colTotal": "Kumulatif ({symbol})",
+  "depth.spread": "Selisih {amount} ({pct})",
+  "depth.note": "Order pasar membeli di harga ask terbaik dan menjual di harga bid terbaik.",
+  "depth.you": "Anda",
+  "depth.noTrades": "Belum ada transaksi.",
+  "depth.points": "poin",
+  "ticket.bestAsk": "Ask terbaik",
+  "ticket.bestBid": "Bid terbaik"
 }

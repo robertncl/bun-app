@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"one": "{count} bougie · {interval}", "many": "{count} de bougies · {interval}", "other": "{count} bougies · {interval}"},
 
   "error.invalid_interval": "Unité de temps non prise en charge.",
-  "error.invalid_limit": "Nombre de bougies demandé hors limites."
+  "error.invalid_limit": "Nombre de bougies demandé hors limites.",
+
+  "depth.book": "Carnet d’ordres",
+  "depth.trades": "Transactions récentes",
+  "depth.asks": "Offres de vente (ask)",
+  "depth.bids": "Offres d’achat (bid)",
+  "depth.colSize": "Quantité ({symbol})",
+  "depth.colTotal": "Cumul ({symbol})",
+  "depth.spread": "Écart {amount} ({pct})",
+  "depth.note": "Les ordres au marché achètent au meilleur ask et vendent au meilleur bid.",
+  "depth.you": "Vous",
+  "depth.noTrades": "Aucune transaction pour l’instant.",
+  "depth.points": "pts",
+  "ticket.bestAsk": "Meilleur ask",
+  "ticket.bestBid": "Meilleur bid"
 }

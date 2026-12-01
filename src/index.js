@@ -296,6 +296,7 @@ function initMarket() {
       q.expiry = def.expiry;
     }
     q.candles = seedCandles(q);
+    q.trades = seedTrades(q);
     market[symbol] = q;
     refreshChange(q);
   }
@@ -390,7 +391,103 @@ function tickMarket() {
     q.updatedAt = Date.now();
     updateCandle(q, vol);
     refreshChange(q);
+    printTrades(q, Math.floor(rand(1, 4)));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Market depth: spread, order book, trade tape
+//
+// The quote's last price sits inside a bid/ask spread scaled to the
+// instrument's volatility (BTC ≈ 1.75 bp), never narrower than one price tick.
+// Spot market orders cross it — buys fill at the ask, sells at the bid — so
+// the book shown to the user is the book they trade against.
+//
+// Depth below the touch is synthetic. It is drawn from a PRNG seeded with the
+// symbol and tick time, so every poll within one tick sees the same book
+// instead of a flickering one.
+// ---------------------------------------------------------------------------
+const MAX_DEPTH = 50;
+const MAX_TRADES = 50;
+
+function priceTick(q) {
+  return 10 ** -q.priceDecimals;
+}
+
+function touch(q) {
+  const tick = priceTick(q);
+  const half = Math.max(tick, q.price * q.volatility * 0.0025);
+  const bid = roundPrice(q, Math.floor((q.price - half) / tick) * tick);
+  const ask = roundPrice(q, Math.ceil((q.price + half) / tick) * tick);
+  return { bid: Math.max(tick, bid), ask: Math.max(ask, bid + tick) };
+}
+
+// mulberry32: tiny deterministic PRNG.
+function prng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+// A random lot count worth roughly $lo–$hi at the current price, at least
+// one lot.
+function randomSize(q, r, lo, hi) {
+  return roundQty(q, Math.max(q.step, (lo + r() * (hi - lo)) / q.price));
+}
+
+function orderBook(q, depth) {
+  const { bid, ask } = touch(q);
+  const r = prng(hashString(q.symbol) ^ Math.floor(q.updatedAt / TICK_MS));
+  // Levels are spaced ~1 bp apart (at least one tick), like a book grouped
+  // to a sensible price step.
+  const gap = Math.max(priceTick(q), roundPrice(q, q.price * 0.0001));
+  const side = (start, dir) => {
+    let cum = 0;
+    return Array.from({ length: depth }, (_, i) => {
+      // Size grows gently with distance from the touch.
+      const size = randomSize(q, r, 2_000 * (1 + i / 4), 60_000 * (1 + i / 4));
+      cum = roundQty(q, cum + size);
+      return { price: roundPrice(q, start + dir * i * gap), size, total: cum };
+    });
+  };
+  return { symbol: q.symbol, bid, ask, spread: roundPrice(q, ask - bid), asks: side(ask, 1), bids: side(bid, -1), updatedAt: q.updatedAt };
+}
+
+function recordTrade(q, trade) {
+  q.trades.unshift(trade);
+  if (q.trades.length > MAX_TRADES) q.trades.pop();
+}
+
+// Prints from other (simulated) market participants for the tape.
+function printTrades(q, n) {
+  const { bid, ask } = touch(q);
+  for (let i = 0; i < n; i++) {
+    const side = Math.random() < 0.5 ? "buy" : "sell";
+    recordTrade(q, { price: side === "buy" ? ask : bid, size: randomSize(q, Math.random, 200, 40_000), side, time: Date.now() });
+  }
+}
+
+// Boot-time tape: one print per seeded tick, newest first, each at that
+// tick's bid or ask, so the tape matches the sparkline from the start.
+function seedTrades(q) {
+  const now = Date.now();
+  const half = (touch(q).ask - touch(q).bid) / 2;
+  return q.history.slice(-20).reverse().map((p, i) => {
+    const side = Math.random() < 0.5 ? "buy" : "sell";
+    const price = roundPrice(q, side === "buy" ? p + half : p - half);
+    return { price, size: randomSize(q, Math.random, 200, 40_000), side, time: now - i * TICK_MS };
+  });
 }
 
 initMarket();
@@ -419,6 +516,7 @@ function publicQuote(q, includeHistory = false) {
     volume: q.volume,
     step: q.step,
     priceDecimals: q.priceDecimals,
+    ...touch(q),
     spark: q.history.slice(-30),
     updatedAt: q.updatedAt,
   };
@@ -553,7 +651,9 @@ function placeOrder(req) {
   const qtyError = checkQuantity(q, quantity);
   if (qtyError) return qtyError;
   const qty = roundQty(q, quantity);
-  const price = q.price;
+  // Market orders cross the spread: buy at the ask, sell at the bid.
+  const { bid, ask } = touch(q);
+  const price = side === "buy" ? ask : bid;
   const total = round2(price * qty);
 
   if (side === "buy") {
@@ -590,6 +690,7 @@ function placeOrder(req) {
   };
   orders.unshift(order);
   if (orders.length > 100) orders.pop();
+  recordTrade(q, { price, size: qty, side, time: order.timestamp, own: true });
 
   return { order, status: 200 };
 }
@@ -799,6 +900,25 @@ async function handleRequest(req) {
       }
       if (Object.hasOwn(market, symbol)) return json(publicQuote(market[symbol], true));
       return json({ error: "Symbol not found" }, 404);
+    }
+
+    if ((pathname.startsWith("/api/orderbook/") || pathname.startsWith("/api/trades/")) && req.method === "GET") {
+      const isBook = pathname.startsWith("/api/orderbook/");
+      let symbol;
+      try {
+        symbol = decodeURIComponent(pathname.slice(pathname.indexOf("/", 5) + 1)).toUpperCase();
+      } catch {
+        return json({ error: "Malformed symbol" }, 400);
+      }
+      if (!Object.hasOwn(market, symbol)) return json({ error: "Symbol not found" }, 404);
+      const max = isBook ? MAX_DEPTH : MAX_TRADES;
+      const param = url.searchParams.get(isBook ? "depth" : "limit");
+      const n = param === null ? (isBook ? 15 : 30) : Number(param);
+      if (!Number.isInteger(n) || n < 1 || n > max) {
+        return json({ error: `${isBook ? "Depth" : "Limit"} must be a whole number from 1 to ${max}`, code: "invalid_limit" }, 400);
+      }
+      const q = market[symbol];
+      return json(isBook ? orderBook(q, n) : { symbol, trades: q.trades.slice(0, n) });
     }
 
     if (pathname.startsWith("/api/candles/") && req.method === "GET") {

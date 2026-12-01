@@ -197,5 +197,19 @@
   "chart.candlesCaption": {"one": "{count} कैंडल · {interval}", "other": "{count} कैंडल · {interval}"},
 
   "error.invalid_interval": "असमर्थित कैंडल अंतराल।",
-  "error.invalid_limit": "अनुरोधित कैंडल की संख्या सीमा से बाहर है।"
+  "error.invalid_limit": "अनुरोधित कैंडल की संख्या सीमा से बाहर है।",
+
+  "depth.book": "ऑर्डर बुक",
+  "depth.trades": "हाल के ट्रेड",
+  "depth.asks": "आस्क · विक्रेता",
+  "depth.bids": "बिड · खरीदार",
+  "depth.colSize": "मात्रा ({symbol})",
+  "depth.colTotal": "कुल ({symbol})",
+  "depth.spread": "स्प्रेड {amount} ({pct})",
+  "depth.note": "मार्केट ऑर्डर सबसे अच्छे आस्क पर खरीदते और सबसे अच्छे बिड पर बेचते हैं।",
+  "depth.you": "आप",
+  "depth.noTrades": "अभी तक कोई ट्रेड नहीं।",
+  "depth.points": "अंक",
+  "ticket.bestAsk": "सर्वश्रेष्ठ आस्क",
+  "ticket.bestBid": "सर्वश्रेष्ठ बिड"
 }
