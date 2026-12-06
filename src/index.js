@@ -130,6 +130,34 @@ const FUNDING_MS = 60 * 60 * 1000;  // hourly, as on Hyperliquid and dYdX
 const FUNDING_CAP = 0.0005;         // ±0.05% per interval
 const MAX_PREMIUM = 0.002;          // perp trades within ±0.2% of its index
 
+// Spot forex, traded the way retail FX brokers offer it: on margin, long or
+// short, in units of the base currency (1,000 = a micro lot, 100,000 = a
+// standard lot), with no commission — the spread is the cost. P&L accrues in
+// the quote currency and is converted to USD. Majors random-walk; crosses are
+// derived from their two USD legs so EURGBP is always EURUSD ÷ GBPUSD.
+const FOREX = {
+  EURUSD: { name: "Euro / US Dollar",              base: "EUR", quote: "USD", basePrice: 1.0870, volatility: 0.005 },
+  GBPUSD: { name: "British Pound / US Dollar",     base: "GBP", quote: "USD", basePrice: 1.2820, volatility: 0.006 },
+  USDJPY: { name: "US Dollar / Japanese Yen",      base: "USD", quote: "JPY", basePrice: 150.00, volatility: 0.006 },
+  USDCHF: { name: "US Dollar / Swiss Franc",       base: "USD", quote: "CHF", basePrice: 0.8800, volatility: 0.005 },
+  AUDUSD: { name: "Australian Dollar / US Dollar", base: "AUD", quote: "USD", basePrice: 0.6580, volatility: 0.007 },
+  USDCAD: { name: "US Dollar / Canadian Dollar",   base: "USD", quote: "CAD", basePrice: 1.3700, volatility: 0.004 },
+  NZDUSD: { name: "New Zealand Dollar / US Dollar", base: "NZD", quote: "USD", basePrice: 0.5950, volatility: 0.007 },
+  EURGBP: { name: "Euro / British Pound",          base: "EUR", quote: "GBP", cross: ["EURUSD", "/", "GBPUSD"], volatility: 0.004 },
+  EURJPY: { name: "Euro / Japanese Yen",           base: "EUR", quote: "JPY", cross: ["EURUSD", "*", "USDJPY"], volatility: 0.006 },
+  GBPJPY: { name: "British Pound / Japanese Yen",  base: "GBP", quote: "JPY", cross: ["GBPUSD", "*", "USDJPY"], volatility: 0.007 },
+};
+const FX_LOT = 100_000;             // a standard lot, in base units
+const FX_MAX_LEVERAGE = 50;
+const FX_DEFAULT_LEVERAGE = 30;
+const FX_STOP_OUT = 0.5;            // close out at a 50% margin level
+const FX_ROLLOVER_HOUR = 21;        // 21:00 UTC ≈ 5pm New York
+const FX_SWAP_MARKUP = 0.0025;      // broker's annual markup on each side
+// Simulated annual policy rates the daily swap is built from.
+const INTEREST_RATES = { USD: 0.045, EUR: 0.0275, GBP: 0.0425, JPY: 0.005, CHF: 0.0075, AUD: 0.041, CAD: 0.0325, NZD: 0.04 };
+
+const crossPrice = ([a, op, b], get) => (op === "/" ? get(a) / get(b) : get(a) * get(b));
+
 // All contracts share one expiry a quarter out — far enough that the MVP never
 // has to auto-settle a position (deliberately out of scope for this milestone).
 const FUTURES_EXPIRY = Date.now() + 90 * 24 * 60 * 60 * 1000;
@@ -181,6 +209,22 @@ function buildInstruments() {
       step: base.step,
       stepDecimals: base.stepDecimals,
       priceDecimals: base.priceDecimals,
+    };
+  }
+  for (const [symbol, d] of Object.entries(FOREX)) {
+    const jpy = d.quote === "JPY";
+    defs[symbol] = {
+      ...d,
+      // Crosses start where their legs put them.
+      basePrice: d.basePrice ?? crossPrice(d.cross, (s) => FOREX[s].basePrice),
+      sector: "Forex",
+      assetClass: "forex",
+      kind: "fx",
+      unit: d.base,
+      step: 1000,                    // micro lot
+      stepDecimals: 0,
+      priceDecimals: jpy ? 3 : 5,    // fractional pips
+      pipSize: jpy ? 0.01 : 0.0001,
     };
   }
   return defs;
@@ -244,8 +288,12 @@ const portfolio = {
   positions: {},              // symbol -> { net, entry, margin }         (futures; net<0 = short)
   realizedPL: 0,              // combined spot + futures realized P&L (gross of fees)
   feesPaid: 0,                // trading fees charged, in USD
-  perps: {},                  // symbol -> { net, entry, margin, leverage, funding } (net<0 = short)
-  fundingPL: 0,               // funding received (+) / paid (−), in USD
+  // Leveraged positions on isolated margin (perps and forex):
+  // symbol -> { net, entry, margin, leverage, funding } (net<0 = short;
+  // `funding` is perp funding or forex swap received (+) / paid (−), USD).
+  margin: {},
+  fundingPL: 0,               // perp funding received (+) / paid (−), in USD
+  swapPL: 0,                  // forex swap (rollover) received (+) / paid (−), in USD
 };
 const orders = [];            // executed orders, newest first
 let orderSeq = 1;
@@ -280,6 +328,7 @@ function refreshChange(q) {
 // ($50M–$500M) and converted to coins, so BTC doesn't print millions of coins.
 function seedVolume(def) {
   if (def.assetClass === "crypto") return roundTo(rand(5e7, 5e8) / def.basePrice, def.stepDecimals);
+  if (def.assetClass === "forex") return Math.round(rand(1e9, 1e10));    // base units a day
   return Math.round(rand(1_000_000, 20_000_000));
 }
 
@@ -287,6 +336,7 @@ function seedVolume(def) {
 // turnover in the same $50M–$500M band it was seeded with.
 function tickVolume(q) {
   if (q.assetClass === "crypto") return roundQty(q, rand(1e3, 1.2e4) / q.price);
+  if (q.assetClass === "forex") return Math.round(rand(1e4, 4.6e5));
   return Math.round(rand(1_000, 200_000));
 }
 
@@ -331,6 +381,7 @@ function initMarket() {
       q.underlying = def.underlying;
       q.expiry = def.expiry;
     }
+    if (def.kind === "fx") Object.assign(q, { base: def.base, quote: def.quote, pipSize: def.pipSize });
     if (def.kind === "perp") {
       // A perp starts on its index (the spot coin, initialised earlier) and
       // shares its history.
@@ -338,6 +389,28 @@ function initMarket() {
       Object.assign(q, { underlying: def.underlying, premium: 0, raw: idx.raw, price: idx.price,
         history: idx.history.slice(), open: idx.open, prevClose: idx.prevClose, dayHigh: idx.dayHigh, dayLow: idx.dayLow });
       q.candles = idx.candles.map((c) => ({ ...c }));
+      q.trades = seedTrades(q);
+      market[symbol] = q;
+      refreshChange(q);
+      continue;
+    }
+    if (def.cross) {
+      // A cross is computed from its legs (initialised earlier): history,
+      // candles and live price alike.
+      const [a, , b] = def.cross;
+      const f = (x, y) => crossPrice(def.cross, (s) => (s === a ? x : y));
+      const la = market[a], lb = market[b];
+      const hist = la.history.map((v, i) => roundPrice(q, f(v, lb.history[i])));
+      Object.assign(q, { cross: def.cross, raw: f(la.raw, lb.raw), history: hist, open: hist[0], prevClose: hist[0] });
+      q.price = roundPrice(q, q.raw);
+      q.dayHigh = Math.max(...hist); q.dayLow = Math.min(...hist);
+      q.candles = la.candles.map((ca, i) => {
+        const cb = lb.candles[i];
+        const corners = [f(ca.h, cb.h), f(ca.h, cb.l), f(ca.l, cb.h), f(ca.l, cb.l)];
+        const o = f(ca.o, cb.o), c = f(ca.c, cb.c);
+        return { t: ca.t, o: roundPrice(q, o), c: roundPrice(q, c), v: ca.v,
+          h: roundPrice(q, Math.max(o, c, ...corners)), l: roundPrice(q, Math.min(o, c, ...corners)) };
+      });
       q.trades = seedTrades(q);
       market[symbol] = q;
       refreshChange(q);
@@ -432,6 +505,8 @@ function tickMarket() {
       // mean-reverting premium.
       q.premium = Math.max(-MAX_PREMIUM, Math.min(MAX_PREMIUM, q.premium * 0.95 + rand(-0.0002, 0.0002)));
       q.raw = market[q.underlying].raw * (1 + q.premium);
+    } else if (q.cross) {
+      q.raw = crossPrice(q.cross, (s) => market[s].raw);   // legs ticked first
     } else {
       const w = moveWidth(q.volatility, 1 / TICKS_PER_DAY);
       q.raw = Math.max(10 ** -q.priceDecimals, q.raw * (1 + rand(-w, w)));
@@ -448,9 +523,10 @@ function tickMarket() {
     refreshChange(q);
     printTrades(q, Math.floor(rand(1, 4)));
     matchOrders(q);
-    if (q.kind === "perp") checkLiquidation(q);
+    if (q.kind === "perp" || q.kind === "fx") checkCloseout(q);
   }
   if (Date.now() >= nextFunding) settleFunding();
+  if (Date.now() >= nextRollover) settleRollover();
 }
 
 // ---------------------------------------------------------------------------
@@ -501,6 +577,8 @@ function hashString(str) {
 // A random lot count worth roughly $lo–$hi at the current price, at least
 // one lot.
 function randomSize(q, r, lo, hi) {
+  // FX tickets run 100× larger than the coin/equity defaults, in lots.
+  if (q.kind === "fx") return Math.max(q.step, Math.round(((lo + r() * (hi - lo)) * 100) / usdPerUnit(q.base) / q.step) * q.step);
   return roundQty(q, Math.max(q.step, (lo + r() * (hi - lo)) / q.price));
 }
 
@@ -588,7 +666,22 @@ function publicQuote(q, includeHistory = false) {
     out.expiry = q.expiry;
     out.daysToExpiry = daysUntil(q.expiry);
   }
+  if (q.kind === "fx") {
+    out.base = q.base;
+    out.quote = q.quote;
+    out.pipSize = q.pipSize;
+    out.lotSize = FX_LOT;
+    out.baseUSD = roundTo(usdPerUnit(q.base), 8);   // USD per unit of base
+    out.quoteUSD = roundTo(usdPerUnit(q.quote), 8); // USD per unit of quote
+    out.maxLeverage = FX_MAX_LEVERAGE;
+    out.defaultLeverage = FX_DEFAULT_LEVERAGE;
+    out.stopOutLevel = FX_STOP_OUT;
+    out.swapLong = swapRate(q, 1);                  // annual, fraction of notional
+    out.swapShort = swapRate(q, -1);
+    out.nextRollover = nextRollover;
+  }
   if (q.kind === "perp") {
+    out.defaultLeverage = PERP_DEFAULT_LEVERAGE;
     out.underlying = q.underlying;
     out.markPrice = q.price;
     out.indexPrice = market[q.underlying].price;
@@ -665,15 +758,17 @@ function portfolioView() {
   }
   positions.sort((a, b) => b.notional - a.notional);
 
-  // Perpetual positions: isolated margin plus floating P&L, like futures.
+  // Leveraged positions (perps, forex): isolated margin plus floating P&L in
+  // USD, like futures.
   const perpPositions = [];
-  for (const [symbol, p] of Object.entries(portfolio.perps)) {
+  const fxPositions = [];
+  for (const [symbol, p] of Object.entries(portfolio.margin)) {
     const q = market[symbol];
     const size = Math.abs(p.net);
-    const uPL = round2((q.price - p.entry) * p.net);
+    const uPL = round2(pnlUSD(q, p.net, p.entry));
     marginUsed += p.margin;
     openPL += uPL;
-    perpPositions.push({
+    const view = {
       symbol,
       name: q.name,
       direction: p.net > 0 ? "long" : "short",
@@ -682,14 +777,19 @@ function portfolioView() {
       mark: q.price,
       leverage: p.leverage,
       margin: round2(p.margin),
-      notional: round2(q.price * size),
+      notional: round2(notionalUSD(q, size)),
       unrealizedPL: uPL,
       roePct: p.margin > 0 ? round2((uPL / p.margin) * 100) : 0,
-      liquidationPrice: roundPrice(q, perpLiqPrice(p)),
-      funding: round2(p.funding),
-    });
+      liquidationPrice: roundPrice(q, closeoutPrice(q, p)),
+    };
+    if (q.kind === "fx") {
+      fxPositions.push({ ...view, lots: size / FX_LOT, pips: round2(((q.price - p.entry) * Math.sign(p.net)) / q.pipSize), swap: round2(p.funding) });
+    } else {
+      perpPositions.push({ ...view, funding: round2(p.funding) });
+    }
   }
   perpPositions.sort((a, b) => b.notional - a.notional);
+  fxPositions.sort((a, b) => b.notional - a.notional);
 
   // Cash set aside for resting buy orders is still the account's money.
   const reserved = round2(openOrders.reduce((sum, o) => sum + (o.side === "buy" ? o.reserved : 0), 0));
@@ -708,11 +808,13 @@ function portfolioView() {
     realizedPL: round2(portfolio.realizedPL),
     feesPaid: round2(portfolio.feesPaid),
     fundingPL: round2(portfolio.fundingPL),
+    swapPL: round2(portfolio.swapPL),
     totalPL: round2(equity - portfolio.startingCash),
     totalPLPct: round2(((equity - portfolio.startingCash) / portfolio.startingCash) * 100),
     holdings,
     positions,
     perpPositions,
+    fxPositions,
   };
 }
 
@@ -727,7 +829,10 @@ function portfolioView() {
 // beyond the step's decimal places". Dividing by the step instead would drift:
 // 1,000,000 / 0.00001 isn't exactly an integer in floating point.
 function checkQuantity(q, quantity) {
-  const onStep = Math.abs(roundQty(q, quantity) - quantity) <= Number.EPSILON * Math.max(1, quantity) * 4;
+  // Steps above 1 (forex's 1,000-unit micro lot) are whole multiples.
+  const onStep = q.step > 1
+    ? Number.isInteger(quantity / q.step)
+    : Math.abs(roundQty(q, quantity) - quantity) <= Number.EPSILON * Math.max(1, quantity) * 4;
   if (Number.isFinite(quantity) && quantity > 0 && onStep) return null;
   return q.step === 1
     ? { error: "Quantity must be a positive whole number", code: "invalid_quantity", status: 400 }
@@ -751,6 +856,7 @@ function checkQuantity(q, quantity) {
 const FEES = {
   spot: { maker: 0.0008, taker: 0.001 },
   futures: { maker: 0.0002, taker: 0.0005 },
+  forex: { maker: 0, taker: 0 },   // commission-free: the spread is the cost
 };
 const fee = (notional, rate) => round2(notional * rate);
 
@@ -963,8 +1069,9 @@ export const testing = {
   },
   matchOrders: (symbol) => matchOrders(market[symbol]),
   touch: (symbol) => touch(market[symbol]),
-  checkLiquidation: (symbol) => checkLiquidation(market[symbol]),
+  checkLiquidation: (symbol) => checkCloseout(market[symbol]),
   settleFunding: () => settleFunding(),
+  settleRollover: (at) => settleRollover(at),
   setPremium(symbol, premium) { market[symbol].premium = premium; },
 };
 
@@ -1102,17 +1209,71 @@ function closeFuture(req) {
 }
 
 // ---------------------------------------------------------------------------
-// Perpetuals execution
+// Margin engine: perpetuals and forex
 //
 // One order type (market) on isolated margin. Opening locks notional ÷
-// leverage out of free cash; an opposite order reduces, closes or flips the
-// position, like the dated futures above but sized in coins. A position is
-// liquidated when its mark crosses the liquidation price — the point where
-// margin plus floating P&L is down to the maintenance margin — and its
-// margin is lost. Funding settles hourly: a positive rate means the perp
-// trades above its index, so longs pay shorts.
+// leverage (in USD) out of free cash; an opposite order reduces, closes or
+// flips the position, like the dated futures above. Each kind has its own
+// rules:
+//   • perp — sized in coins, 0.05% taker fee. Liquidated when margin plus
+//     floating P&L falls to the maintenance margin (0.5% of notional); the
+//     margin is lost. Funding settles hourly: when the perp trades above its
+//     index, longs pay shorts.
+//   • fx   — sized in base-currency units, P&L in the quote currency
+//     converted to USD, no commission. Stopped out at a 50% margin level:
+//     closed at market, the remaining equity returned. A daily swap at the
+//     21:00 UTC rollover pays or charges the interest-rate difference.
 // ---------------------------------------------------------------------------
+const MARGIN_RULES = {
+  perp: { label: "perpetual contract", maxLeverage: PERP_MAX_LEVERAGE, defaultLeverage: PERP_DEFAULT_LEVERAGE, feeRate: () => FEES.futures.taker },
+  fx: { label: "currency pair", maxLeverage: FX_MAX_LEVERAGE, defaultLeverage: FX_DEFAULT_LEVERAGE, feeRate: () => FEES.forex.taker },
+};
+
 let nextFunding = Math.ceil(Date.now() / FUNDING_MS) * FUNDING_MS;
+
+function nextRolloverAfter(ts) {
+  const d = new Date(ts);
+  d.setUTCHours(FX_ROLLOVER_HOUR, 0, 0, 0);
+  if (d.getTime() <= ts) d.setUTCDate(d.getUTCDate() + 1);
+  return d.getTime();
+}
+let nextRollover = nextRolloverAfter(Date.now());
+
+// USD value of one unit of a currency: from its live USD pair when the
+// platform trades one, else the static indicative rate.
+function usdPerUnit(ccy) {
+  if (ccy === "USD") return 1;
+  if (market[ccy + "USD"]) return market[ccy + "USD"].price;
+  if (market["USD" + ccy]) return 1 / market["USD" + ccy].price;
+  return 1 / FX_RATES[ccy];
+}
+
+// Display-currency rates (units per USD), live where a pair exists.
+function displayRates() {
+  return Object.fromEntries(Object.keys(FX_RATES).map((c) => [c, c === "USD" ? 1 : roundTo(1 / usdPerUnit(c), 6)]));
+}
+
+// Notional in USD: coins × price for perps, base units × base→USD for FX.
+const notionalUSD = (q, qty) => (q.kind === "fx" ? qty * usdPerUnit(q.base) : qty * q.price);
+// P&L in USD of `net` units from `entry` to the current price.
+const pnlUSD = (q, net, entry) => (q.price - entry) * net * (q.kind === "fx" ? usdPerUnit(q.quote) : 1);
+
+// Equity a position must keep before it's closed out.
+const maintenance = (q, p) =>
+  q.kind === "fx" ? FX_STOP_OUT * p.margin : PERP_MAINT_RATE * notionalUSD(q, Math.abs(p.net));
+
+// The price at which a position is closed out. Exact for perps; for FX it
+// holds the quote→USD rate at today's value, so it's an estimate for pairs
+// whose quote currency isn't USD.
+function closeoutPrice(q, p) {
+  const size = Math.abs(p.net);
+  if (q.kind === "perp") {
+    return p.net > 0
+      ? (p.entry * size - p.margin) / (size * (1 - PERP_MAINT_RATE))
+      : (p.entry * size + p.margin) / (size * (1 + PERP_MAINT_RATE));
+  }
+  return p.entry - (p.margin - maintenance(q, p)) / (p.net * usdPerUnit(q.quote));
+}
 
 function fundingRate(q) {
   // Premium spread over the 8 one-hour intervals of a classic 8h rate, plus
@@ -1121,21 +1282,22 @@ function fundingRate(q) {
   return roundTo(Math.max(-FUNDING_CAP, Math.min(FUNDING_CAP, r)), 6);
 }
 
-function perpLiqPrice(p) {
-  const size = Math.abs(p.net);
-  return p.net > 0
-    ? (p.entry * size - p.margin) / (size * (1 - PERP_MAINT_RATE))
-    : (p.entry * size + p.margin) / (size * (1 + PERP_MAINT_RATE));
+// Annual swap rate for holding `sign` (+1 long, −1 short): you earn the
+// rate of the currency you hold and pay the one you borrowed, less the
+// broker's markup either way.
+function swapRate(q, sign) {
+  const diff = INTEREST_RATES[q.base] - INTEREST_RATES[q.quote];
+  return roundTo(sign * diff - FX_SWAP_MARKUP, 6);
 }
 
-function logPerp(q, fields) {
-  const order = { id: orderSeq++, kind: "perp", symbol: q.symbol, name: q.name, timestamp: Date.now(), ...fields };
+function logMargin(q, fields) {
+  const order = { id: orderSeq++, kind: q.kind, symbol: q.symbol, name: q.name, timestamp: Date.now(), ...fields };
   logOrder(order);
   return order;
 }
 
-function tradePerp(q, sign, qty, leverage, intent) {
-  const pos = portfolio.perps[q.symbol];
+function tradeMargin(q, sign, qty, leverage, intent) {
+  const pos = portfolio.margin[q.symbol];
   const net0 = pos ? pos.net : 0;
   const mark = q.price;
   let realized = 0, cashDelta = 0, openedMargin = 0, final = null;
@@ -1144,13 +1306,13 @@ function tradePerp(q, sign, qty, leverage, intent) {
     // Opposite the open position: close some/all of it, maybe flip.
     const dir = Math.sign(net0), held = Math.abs(net0);
     const closeQty = Math.min(qty, held);
-    const pnl = round2((mark - pos.entry) * closeQty * dir);
+    const pnl = round2(pnlUSD(q, closeQty * dir, pos.entry));
     const released = round2(pos.margin * (closeQty / held));
     realized = pnl;
     cashDelta += released + pnl;
     const flip = roundQty(q, qty - closeQty), left = roundQty(q, held - closeQty);
     if (flip > 0) {
-      openedMargin = round2((flip * mark) / leverage);
+      openedMargin = round2(notionalUSD(q, flip) / leverage);
       cashDelta -= openedMargin;
       final = { net: sign * flip, entry: mark, margin: openedMargin, leverage, funding: 0 };
     } else if (left > 0) {
@@ -1159,14 +1321,15 @@ function tradePerp(q, sign, qty, leverage, intent) {
   } else {
     // Open, or add on the same side at the position's leverage.
     const lev = pos ? pos.leverage : leverage;
-    openedMargin = round2((qty * mark) / lev);
+    openedMargin = round2(notionalUSD(q, qty) / lev);
     cashDelta -= openedMargin;
     const size = roundQty(q, Math.abs(net0) + qty);
     const entry = net0 ? (pos.entry * Math.abs(net0) + mark * qty) / size : mark;
     final = { net: sign * size, entry, margin: round2((pos ? pos.margin : 0) + openedMargin), leverage: lev, funding: pos ? pos.funding : 0 };
   }
 
-  const paid = fee(mark * qty, FEES.futures.taker);
+  const feeRate = MARGIN_RULES[q.kind].feeRate();
+  const paid = fee(notionalUSD(q, qty), feeRate);
   cashDelta -= paid;
   if (cashDelta < 0 && -cashDelta > portfolio.cash + 1e-6) {
     return { error: "Insufficient margin", code: "insufficient_margin", status: 400 };
@@ -1174,10 +1337,10 @@ function tradePerp(q, sign, qty, leverage, intent) {
   portfolio.cash = round2(portfolio.cash + cashDelta);
   portfolio.feesPaid = round2(portfolio.feesPaid + paid);
   portfolio.realizedPL = round2(portfolio.realizedPL + realized);
-  if (final) portfolio.perps[q.symbol] = final;
-  else delete portfolio.perps[q.symbol];
+  if (final) portfolio.margin[q.symbol] = final;
+  else delete portfolio.margin[q.symbol];
 
-  const order = logPerp(q, {
+  const order = logMargin(q, {
     action: intent,
     direction: intent === "close" ? (net0 > 0 ? "long" : "short") : sign > 0 ? "long" : "short",
     quantity: qty,
@@ -1186,88 +1349,114 @@ function tradePerp(q, sign, qty, leverage, intent) {
     margin: openedMargin,
     realizedPL: realized,
     fee: paid,
-    feeRate: FEES.futures.taker,
+    feeRate,
     liquidity: "taker",
   });
   recordTrade(q, { price: mark, size: qty, side: sign > 0 ? "buy" : "sell", time: order.timestamp, own: true });
   return { order, status: 200 };
 }
 
-function openPerp(req) {
+function openMargin(kind, req) {
+  const rules = MARGIN_RULES[kind];
   const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
   const direction = typeof req.direction === "string" ? req.direction.toLowerCase() : "";
   const q = market[symbol];
-  if (!q || q.kind !== "perp") return { error: "Unknown perpetual contract", code: "unknown_contract", status: 400 };
+  if (!q || q.kind !== kind) return { error: `Unknown ${rules.label}`, code: "unknown_contract", status: 400 };
   if (direction !== "long" && direction !== "short") {
     return { error: "Direction must be 'long' or 'short'", code: "invalid_direction", status: 400 };
   }
   const quantity = Number(req.quantity);
   const qtyError = checkQuantity(q, quantity);
   if (qtyError) return qtyError;
-  const leverage = req.leverage === undefined ? PERP_DEFAULT_LEVERAGE : Number(req.leverage);
-  if (!Number.isInteger(leverage) || leverage < 1 || leverage > PERP_MAX_LEVERAGE) {
-    return { error: `Leverage must be a whole number from 1 to ${PERP_MAX_LEVERAGE}`, code: "invalid_leverage", status: 400 };
+  const leverage = req.leverage === undefined ? rules.defaultLeverage : Number(req.leverage);
+  if (!Number.isInteger(leverage) || leverage < 1 || leverage > rules.maxLeverage) {
+    return { error: `Leverage must be a whole number from 1 to ${rules.maxLeverage}`, code: "invalid_leverage", max: rules.maxLeverage, status: 400 };
   }
   const sign = direction === "long" ? 1 : -1;
-  const pos = portfolio.perps[symbol];
+  const pos = portfolio.margin[symbol];
   // Adding to a position keeps its leverage; asking for another is an error
   // rather than a silent change.
   if (pos && Math.sign(pos.net) === sign && req.leverage !== undefined && leverage !== pos.leverage) {
     return { error: `This position uses ${pos.leverage}× leverage`, code: "leverage_mismatch", leverage: pos.leverage, status: 400 };
   }
-  return tradePerp(q, sign, roundQty(q, quantity), leverage, "open");
+  return tradeMargin(q, sign, roundQty(q, quantity), leverage, "open");
 }
 
-function closePerp(req) {
+function closeMargin(kind, req) {
   const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
   const q = market[symbol];
-  if (!q || q.kind !== "perp") return { error: "Unknown perpetual contract", code: "unknown_contract", status: 400 };
-  const pos = portfolio.perps[symbol];
+  if (!q || q.kind !== kind) return { error: `Unknown ${MARGIN_RULES[kind].label}`, code: "unknown_contract", status: 400 };
+  const pos = portfolio.margin[symbol];
   if (!pos) return { error: "No open position to close", code: "no_position", status: 400 };
   const held = Math.abs(pos.net);
   const quantity = req.quantity === undefined ? held : Number(req.quantity);
   const qtyError = checkQuantity(q, quantity);
   if (qtyError) return qtyError;
   // A close never flips the position.
-  return tradePerp(q, pos.net > 0 ? -1 : 1, Math.min(roundQty(q, quantity), held), pos.leverage, "close");
+  return tradeMargin(q, pos.net > 0 ? -1 : 1, Math.min(roundQty(q, quantity), held), pos.leverage, "close");
 }
 
-function checkLiquidation(q) {
-  const p = portfolio.perps[q.symbol];
+const openPerp = (req) => openMargin("perp", req);
+const closePerp = (req) => closeMargin("perp", req);
+const openForex = (req) => openMargin("fx", req);
+const closeForex = (req) => closeMargin("fx", req);
+
+function checkCloseout(q) {
+  const p = portfolio.margin[q.symbol];
   if (!p) return;
-  const liq = perpLiqPrice(p);
-  if (p.net > 0 ? q.price > liq : q.price < liq) return;
-  // Isolated margin: the position closes at the mark and its margin is lost.
-  delete portfolio.perps[q.symbol];
+  const pnl = pnlUSD(q, p.net, p.entry);
+  if (p.margin + pnl > maintenance(q, p)) return;
+  delete portfolio.margin[q.symbol];
+  const base = { direction: p.net > 0 ? "long" : "short", quantity: Math.abs(p.net), price: q.price, leverage: p.leverage, margin: 0, fee: 0 };
+  if (q.kind === "fx") {
+    // Stop-out: closed at market; whatever equity is left comes back.
+    const realized = round2(pnl);
+    portfolio.cash = round2(portfolio.cash + p.margin + realized);
+    portfolio.realizedPL = round2(portfolio.realizedPL + realized);
+    logMargin(q, { ...base, action: "stopout", realizedPL: realized });
+    return;
+  }
+  // Perp liquidation: the position closes at the mark and its margin is lost.
   portfolio.realizedPL = round2(portfolio.realizedPL - p.margin);
-  logPerp(q, {
-    action: "liquidation",
-    direction: p.net > 0 ? "long" : "short",
-    quantity: Math.abs(p.net),
-    price: q.price,
-    leverage: p.leverage,
-    margin: 0,
-    realizedPL: -round2(p.margin),
-    fee: 0,
-  });
+  logMargin(q, { ...base, action: "liquidation", realizedPL: -round2(p.margin) });
+}
+
+// Moves a periodic payment (funding or swap) between free cash and a
+// position; a charge free cash can't cover comes out of the margin.
+function settlePayment(p, amount) {
+  if (portfolio.cash + amount < 0) {
+    p.margin = round2(p.margin + portfolio.cash + amount);
+    portfolio.cash = 0;
+  } else {
+    portfolio.cash = round2(portfolio.cash + amount);
+  }
+  p.funding = round2(p.funding + amount);
 }
 
 function settleFunding() {
-  for (const [symbol, p] of Object.entries(portfolio.perps)) {
+  for (const [symbol, p] of Object.entries(portfolio.margin)) {
     const q = market[symbol];
+    if (q.kind !== "perp") continue;
     // Positive rate: longs pay, shorts receive.
     const amount = round2(-Math.sign(p.net) * Math.abs(p.net) * q.price * fundingRate(q));
-    if (portfolio.cash + amount < 0) {
-      // Free cash can't cover it: the shortfall comes out of the margin.
-      p.margin = round2(p.margin + portfolio.cash + amount);
-      portfolio.cash = 0;
-    } else {
-      portfolio.cash = round2(portfolio.cash + amount);
-    }
-    p.funding = round2(p.funding + amount);
+    settlePayment(p, amount);
     portfolio.fundingPL = round2(portfolio.fundingPL + amount);
   }
   nextFunding += FUNDING_MS;
+}
+
+// Daily forex rollover. Wednesday's rollover carries three days, covering
+// the weekend (spot settles two business days out), as at real brokers.
+function settleRollover(at = nextRollover) {
+  const days = new Date(at).getUTCDay() === 3 ? 3 : 1;
+  for (const [symbol, p] of Object.entries(portfolio.margin)) {
+    const q = market[symbol];
+    if (q.kind !== "fx") continue;
+    const amount = round2((notionalUSD(q, Math.abs(p.net)) * swapRate(q, Math.sign(p.net)) * days) / 365);
+    settlePayment(p, amount);
+    portfolio.swapPL = round2(portfolio.swapPL + amount);
+  }
+  nextRollover = nextRolloverAfter(at);
 }
 
 // ---------------------------------------------------------------------------
@@ -1415,7 +1604,11 @@ async function handleRequest(req) {
     }
 
     if (pathname === "/api/fx" && req.method === "GET") {
-      return json({ base: BASE_CURRENCY, indicative: true, rates: FX_RATES });
+      return json({ base: BASE_CURRENCY, indicative: true, rates: displayRates() });
+    }
+
+    if (pathname === "/api/forex" && req.method === "GET") {
+      return json(Object.values(market).filter((q) => q.kind === "fx").map((q) => publicQuote(q)));
     }
 
     const writeHandlers = {
@@ -1425,6 +1618,8 @@ async function handleRequest(req) {
       "/api/futures/close": closeFuture,
       "/api/perps/orders": openPerp,
       "/api/perps/close": closePerp,
+      "/api/forex/orders": openForex,
+      "/api/forex/close": closeForex,
     };
     if (req.method === "POST" && Object.hasOwn(writeHandlers, pathname)) {
       const parsed = await readJsonBody(req);

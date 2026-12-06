@@ -214,6 +214,11 @@ const fmt = {
   points(n, { signed = false } = {}) {
     return num(n, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: signed ? "exceptZero" : "auto" });
   },
+  // An exchange rate (EURUSD 1.08703, USDJPY 150.123): a ratio between two
+  // currencies, not money, so it's never converted.
+  rate(n, { decimals = 5, signed = false } = {}) {
+    return num(n, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, signDisplay: signed ? "exceptZero" : "auto" });
+  },
   // A money value that must stay in USD regardless of display currency.
   usd(n, { decimals = 2 } = {}) {
     return num(n, { style: "currency", currency: BASE_CURRENCY, maximumFractionDigits: Math.max(2, decimals) });

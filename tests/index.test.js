@@ -834,7 +834,11 @@ describe('Trading fees', () => {
 
   test('GET /api/fees publishes the maker/taker schedule', async () => {
     const fees = await (await api('/api/fees')).json();
-    expect(fees).toEqual({ spot: { maker: 0.0008, taker: 0.001 }, futures: { maker: 0.0002, taker: 0.0005 } });
+    expect(fees).toEqual({
+      spot: { maker: 0.0008, taker: 0.001 },
+      futures: { maker: 0.0002, taker: 0.0005 },
+      forex: { maker: 0, taker: 0 },
+    });
   });
 
   test('market orders pay the taker fee and it is tracked', async () => {
@@ -990,5 +994,127 @@ describe('Perpetual futures', () => {
       expect((await openPerp({ symbol: 'BTC-PERP', direction: 'long', quantity: 0.001, leverage })).body).toMatchObject({ code: 'invalid_leverage' });
     }
     expect((await closePerp({ symbol: 'BTC-PERP' })).body).toMatchObject({ code: 'no_position' });
+  });
+});
+
+describe('Forex', () => {
+  const post = (path, body) => api(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  const openFx = (body) => post('/api/forex/orders', body);
+  const closeFx = (body) => post('/api/forex/close', body);
+  const portfolio = () => api('/api/portfolio').then((r) => r.json());
+  const pairs = async () => Object.fromEntries((await (await api('/api/forex')).json()).map((p) => [p.symbol, p]));
+  const PAIRS = ['AUDUSD', 'EURGBP', 'EURJPY', 'EURUSD', 'GBPJPY', 'GBPUSD', 'NZDUSD', 'USDCAD', 'USDCHF', 'USDJPY'];
+
+  test('lists 7 majors and 3 crosses with pip size, lot size and USD conversions', async () => {
+    const fx = await pairs();
+    expect(Object.keys(fx).sort()).toEqual(PAIRS);
+    for (const p of Object.values(fx)) {
+      expect(p).toMatchObject({ kind: 'fx', assetClass: 'forex', step: 1000, lotSize: 100000, maxLeverage: 50, defaultLeverage: 30, stopOutLevel: 0.5 });
+      expect(p.pipSize).toBe(p.quote === 'JPY' ? 0.01 : 0.0001);
+      expect(p.priceDecimals).toBe(p.quote === 'JPY' ? 3 : 5);
+      expect(p.ask).toBeGreaterThan(p.bid);
+      // Tight spreads: under 2 pips.
+      expect((p.ask - p.bid) / p.pipSize).toBeLessThan(2);
+    }
+    expect(fx.EURUSD.baseUSD).toBeCloseTo(fx.EURUSD.price, 5);
+    expect(fx.USDJPY.quoteUSD).toBeCloseTo(1 / fx.USDJPY.price, 8);
+    // FX isn't spot or perp.
+    expect((await (await api('/api/stocks')).json()).some((q) => q.kind === 'fx')).toBe(false);
+  });
+
+  test('crosses always equal the product or ratio of their USD legs', async () => {
+    const fx = await pairs();
+    expect(fx.EURGBP.price).toBeCloseTo(fx.EURUSD.price / fx.GBPUSD.price, 4);
+    expect(fx.EURJPY.price).toBeCloseTo(fx.EURUSD.price * fx.USDJPY.price, 1);
+    expect(fx.GBPJPY.price).toBeCloseTo(fx.GBPUSD.price * fx.USDJPY.price, 1);
+  });
+
+  test('opening locks the USD notional ÷ leverage and charges no commission', async () => {
+    const before = await portfolio();
+    const { status, body } = await openFx({ symbol: 'EURUSD', direction: 'long', quantity: 10000, leverage: 30 });
+    expect(status).toBe(200);
+    const { order, portfolio: after } = body;
+    expect(order).toMatchObject({ kind: 'fx', action: 'open', quantity: 10000, leverage: 30, fee: 0 });
+    expect(order.margin).toBeCloseTo((10000 * order.price) / 30, 2);
+    expect(after.cash).toBeCloseTo(before.cash - order.margin, 2);
+    const pos = after.fxPositions.find((p) => p.symbol === 'EURUSD');
+    expect(pos).toMatchObject({ direction: 'long', quantity: 10000, lots: 0.1, leverage: 30 });
+    // Stop-out sits where half the margin is gone: 1/30 × 50% below entry.
+    expect((pos.entry - pos.liquidationPrice) / pos.entry).toBeCloseTo(0.5 / 30, 4);
+    await closeFx({ symbol: 'EURUSD' });
+  });
+
+  test('USDJPY margin is in USD and its yen P&L is converted to USD', async () => {
+    const { body } = await openFx({ symbol: 'USDJPY', direction: 'long', quantity: 100000, leverage: 10 });
+    // Base is USD: 100,000 units are $100,000 of notional.
+    expect(body.order.margin).toBeCloseTo(10000, 2);
+    const entry = body.order.price;
+    testing.setPrice('USDJPY', entry + 1);          // +100 pips
+    const pos = (await portfolio()).fxPositions.find((p) => p.symbol === 'USDJPY');
+    expect(pos.pips).toBeCloseTo(100, 0);
+    // ¥100,000 of P&L, worth 100,000 / (entry + 1) dollars.
+    expect(pos.unrealizedPL).toBeCloseTo(100000 / (entry + 1), 0);
+    const closed = await closeFx({ symbol: 'USDJPY' });
+    expect(closed.body.order.realizedPL).toBeCloseTo(pos.unrealizedPL, 0);
+  });
+
+  test('trades in whole micro lots of 1,000 units', async () => {
+    expect((await openFx({ symbol: 'GBPUSD', direction: 'long', quantity: 1500 })).body).toMatchObject({ code: 'invalid_step', step: 1000 });
+    expect((await openFx({ symbol: 'GBPUSD', direction: 'long', quantity: 999 })).body).toMatchObject({ code: 'invalid_step' });
+  });
+
+  test('a 50% margin level stops the position out and returns the remaining equity', async () => {
+    const { body } = await openFx({ symbol: 'AUDUSD', direction: 'short', quantity: 100000, leverage: 50 });
+    const margin = body.order.margin;
+    const pos = body.portfolio.fxPositions.find((p) => p.symbol === 'AUDUSD');
+    const before = await portfolio();
+    testing.setPrice('AUDUSD', pos.liquidationPrice * 1.0002);
+    testing.checkLiquidation('AUDUSD');
+    const after = await portfolio();
+    expect(after.fxPositions.find((p) => p.symbol === 'AUDUSD')).toBeUndefined();
+    const stop = (await (await api('/api/orders')).json()).find((o) => o.symbol === 'AUDUSD' && o.action === 'stopout');
+    expect(stop).toBeDefined();
+    // About half the margin is lost and half comes back to cash.
+    expect(stop.realizedPL).toBeLessThan(-margin * 0.49);
+    expect(after.cash - before.cash).toBeCloseTo(margin + stop.realizedPL, 1);
+    expect(after.cash - before.cash).toBeGreaterThan(0);
+  });
+
+  test('the daily rollover pays or charges the interest-rate difference, triple on Wednesday', async () => {
+    const fx = await pairs();
+    // Long EURUSD: hold EUR (2.75%), borrow USD (4.5%), less 0.25% markup.
+    expect(fx.EURUSD.swapLong).toBeCloseTo(0.0275 - 0.045 - 0.0025, 6);
+    expect(fx.EURUSD.swapShort).toBeCloseTo(0.045 - 0.0275 - 0.0025, 6);
+    await openFx({ symbol: 'NZDUSD', direction: 'short', quantity: 100000, leverage: 20 });
+    const p0 = await portfolio();
+    const notional = p0.fxPositions.find((p) => p.symbol === 'NZDUSD').notional;
+    const tuesday = Date.UTC(2026, 11, 8, 21);
+    testing.settleRollover(tuesday);
+    const p1 = await portfolio();
+    const daily = Math.round(((notional * fx.NZDUSD.swapShort) / 365) * 100) / 100;
+    expect(p1.swapPL - p0.swapPL).toBeCloseTo(daily, 2);
+    expect(p1.fxPositions.find((p) => p.symbol === 'NZDUSD').swap).toBeCloseTo(daily, 2);
+    testing.settleRollover(Date.UTC(2026, 11, 9, 21));   // Wednesday
+    const p2 = await portfolio();
+    expect(p2.swapPL - p1.swapPL).toBeCloseTo(daily * 3, 1);
+    await closeFx({ symbol: 'NZDUSD' });
+  });
+
+  test('display-currency rates come from the live pairs', async () => {
+    const [fx, rates] = await Promise.all([pairs(), api('/api/fx').then((r) => r.json())]);
+    expect(rates.rates.EUR).toBeCloseTo(1 / fx.EURUSD.price, 3);
+    expect(rates.rates.JPY).toBeCloseTo(fx.USDJPY.price, 0);
+    // Currencies without a pair keep their indicative rate.
+    expect(rates.rates.INR).toBe(84);
+  });
+
+  test('validates pair, direction and leverage', async () => {
+    expect((await openFx({ symbol: 'EURXYZ', direction: 'long', quantity: 1000 })).body).toMatchObject({ code: 'unknown_contract' });
+    expect((await openFx({ symbol: 'BTC-PERP', direction: 'long', quantity: 1000 })).body).toMatchObject({ code: 'unknown_contract' });
+    expect((await openFx({ symbol: 'EURUSD', direction: 'sideways', quantity: 1000 })).body).toMatchObject({ code: 'invalid_direction' });
+    expect((await openFx({ symbol: 'EURUSD', direction: 'long', quantity: 1000, leverage: 100 })).body).toMatchObject({ code: 'invalid_leverage', max: 50 });
+    expect((await closeFx({ symbol: 'EURUSD' })).body).toMatchObject({ code: 'no_position' });
   });
 });
