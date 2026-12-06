@@ -10,7 +10,7 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
 
 ## Features
 
-- **Live market** — 42 instruments whose prices random-walk every 2 seconds at realistic
+- **Live market** — 56 instruments whose prices random-walk every 2 seconds at realistic
   daily volatility (BTC ≈ 3.5%/day, AAPL ≈ 1.2%/day), each with
   day open/high/low, volume and a rolling price history, across four asset classes:
   - **Stocks** (12 equities) — traded spot in whole shares.
@@ -21,6 +21,7 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   - **Commodities** (10) — gold, silver, crude (WTI/Brent), natural gas, copper, and
     agricultural products (wheat, corn, coffee, sugar) — also traded spot.
   - **Derivatives** (9 futures) — metals, energy, grains and equity-index contracts.
+  - **Perpetuals** (4) and **Forex** (10 currency pairs) — see below.
 - **Spot trading** — buy/sell instruments outright and hold long-only. Market orders fill
   instantly and **cross the spread**: buys at the best ask, sells at the best bid.
 - **Watchlist & price alerts** — star any market (☆/★) to pin it under a **Favorites** tab, and
@@ -29,6 +30,16 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   the price reaches it you get a toast, plus a browser notification if you allowed them and
   the tab is in the background. Both are kept in this browser (per viewer), not on the shared
   account.
+- **Forex** — 7 majors (EURUSD, GBPUSD, USDJPY, USDCHF, AUDUSD, USDCAD, NZDUSD) and 3 crosses
+  (EURGBP, EURJPY, GBPJPY), traded the way retail FX brokers offer them: on margin up to
+  **50×** (default 30×), long or short, in units of the base currency (1,000 = a micro lot,
+  100,000 = a standard lot), quoted to fractional pips with sub-pip spreads and **no
+  commission** — the spread is the cost. P&L accrues in the quote currency and is converted to
+  USD (USDJPY P&L is in yen). Crosses are derived from their USD legs, so EURGBP is always
+  EURUSD ÷ GBPUSD. A position is **stopped out at a 50% margin level** (closed at market, the
+  remaining equity returned), and a daily **swap** at the 21:00 UTC rollover pays or charges
+  the two currencies' interest-rate difference (triple on Wednesdays). Rates are never
+  converted by the display currency.
 - **Perpetual futures** — BTC-PERP, ETH-PERP, SOL-PERP, DOGE-PERP: no expiry, sized in coins,
   priced off the spot index plus a small mean-reverting premium. Pick **1–50× leverage** per
   position on **isolated margin** (initial margin = notional ÷ leverage, maintenance 0.5%).
@@ -71,7 +82,7 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   العربية (right-to-left), Français, বাংলা, Português (Brasil), Русский and Bahasa
   Indonesia, picked from the browser language on first visit. All numbers, dates and
   plurals are formatted with `Intl` for the chosen locale. A currency picker converts
-  every amount for display at fixed indicative rates (`/api/fx`); the account itself
+  every amount for display (`/api/fx` — live from the forex pairs where the platform trades one, fixed indicative rates otherwise); the account itself
   stays in USD and orders always settle in USD. Index futures stay in index points.
   Both choices are remembered per browser.
 - **No build step, no runtime dependencies** — vanilla JS/CSS front end served straight
@@ -125,8 +136,11 @@ The server starts on http://localhost:3000.
 | GET    | `/api/perps`           | Perpetual contracts with `markPrice`, `indexPrice`, `fundingRate` (hourly), `nextFundingTime`, `maxLeverage`, `maintenanceMarginRate`. |
 | POST   | `/api/perps/orders`    | `{ symbol, direction, quantity, leverage? }` — open/add/reduce/flip a perp position (leverage 1–50, default 10; adding keeps the position's). |
 | POST   | `/api/perps/close`     | `{ symbol, quantity? }` — close all or part of a perp position. |
+| GET    | `/api/forex`           | Currency pairs with `base`, `quote`, `pipSize`, `lotSize`, `baseUSD` / `quoteUSD` (USD per unit), `swapLong` / `swapShort` (annual), `nextRollover`, `maxLeverage`, `stopOutLevel`. |
+| POST   | `/api/forex/orders`    | `{ symbol, direction, quantity, leverage? }` — quantity in base units, multiples of 1,000 (leverage 1–50, default 30). |
+| POST   | `/api/forex/close`     | `{ symbol, quantity? }` — close all or part of a forex position. |
 | GET    | `/api/fees`            | Fee schedule: `{ spot: { maker, taker }, futures: { maker, taker } }` (fractions of notional). |
-| GET    | `/api/fx`              | Display-currency rates per 1 USD (`{ base, indicative, rates }`); fixed, simulated. |
+| GET    | `/api/fx`              | Display-currency rates per 1 USD (`{ base, indicative, rates }`): live from the forex pairs where one exists, otherwise fixed indicative rates. |
 
 Error responses are `{ "error": "<English message>", "code": "<stable_code>" }`; the UI
 shows the translation for `code` (see the `error.*` keys in `public/locales/`).
