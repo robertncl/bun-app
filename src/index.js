@@ -2,13 +2,68 @@ import { serve } from "bun";
 import path from "node:path";
 
 const MIME_TYPES = {
-  ".html": "text/html",
-  ".css": "text/css",
-  ".js": "application/javascript",
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
-  ".json": "application/json",
+  ".json": "application/json; charset=utf-8",
 };
+
+// ---------------------------------------------------------------------------
+// Response compression
+//
+// The dashboard polls ~10 JSON endpoints every two seconds, and that JSON
+// (repeated keys, sparkline numbers) gzips 5–8×, so compressible responses of
+// a useful size are gzipped when the client accepts it. Static files are
+// compressed once per version (keyed by their ETag) rather than per request.
+// ---------------------------------------------------------------------------
+const COMPRESSIBLE = /^(text\/|application\/(json|javascript)|image\/svg\+xml)/;
+const MIN_COMPRESS_BYTES = 1024;
+const gzipCache = new Map();  // "path ETag" -> gzipped static file
+
+// True when Accept-Encoding allows gzip (explicitly, or via *), honouring q=0.
+function acceptsGzip(req) {
+  const header = req.headers.get("accept-encoding");
+  if (!header) return false;
+  let gzip = null, star = null;
+  for (const part of header.split(",")) {
+    const [name, ...params] = part.trim().toLowerCase().split(";");
+    const qParam = params.map((p) => p.trim()).find((p) => p.startsWith("q="));
+    const ok = qParam === undefined || Number(qParam.slice(2)) > 0;
+    if (name === "gzip" || name === "x-gzip") gzip = ok;
+    else if (name === "*") star = ok;
+  }
+  return gzip ?? star ?? false;
+}
+
+async function maybeCompress(req, res) {
+  const type = res.headers.get("content-type") || "";
+  if (!COMPRESSIBLE.test(type) || res.status === 204 || res.status === 304 || res.headers.has("content-encoding")) return res;
+  res.headers.append("Vary", "Accept-Encoding");
+  if (!acceptsGzip(req) || req.method === "HEAD") return res;
+  const etag = res.headers.get("etag");
+  // Size+mtime ETags can coincide across files, so the path is part of the key.
+  const cacheKey = etag && new URL(req.url).pathname + " " + etag;
+  let gz = cacheKey && gzipCache.get(cacheKey);
+  if (!gz) {
+    const body = new Uint8Array(await res.arrayBuffer());
+    if (body.byteLength < MIN_COMPRESS_BYTES) {
+      return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    }
+    gz = Bun.gzipSync(body);
+    if (cacheKey) {
+      // A handful of files; the cap only matters when edits pile up versions
+      // in a long-running dev server.
+      if (gzipCache.size >= 256) gzipCache.clear();
+      gzipCache.set(cacheKey, gz);
+    }
+  }
+  const headers = new Headers(res.headers);
+  headers.set("Content-Encoding", "gzip");
+  headers.delete("Content-Length");
+  return new Response(gz, { status: res.status, statusText: res.statusText, headers });
+}
 
 // Resolved once so static serving doesn't depend on the process's cwd, and so
 // the containment check below compares absolute paths.
@@ -1501,7 +1556,7 @@ export function startServer(port = 3000) {
       );
     },
     async fetch(req) {
-      return withSecurityHeaders(await handleRequest(req));
+      return withSecurityHeaders(await maybeCompress(req, await handleRequest(req)));
     },
   });
 }
@@ -1651,9 +1706,20 @@ async function handleRequest(req) {
   const file = Bun.file(filePath);
   if (await file.exists()) {
     const ext = path.extname(filePath);
-    return new Response(file, {
-      headers: { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" },
-    });
+    // File names aren't content-hashed, so browsers may keep a copy but must
+    // revalidate it (no-cache); the ETag turns that into a bodiless 304 until
+    // the file changes.
+    const etag = `W/"${file.size.toString(16)}-${Math.floor(file.lastModified).toString(16)}"`;
+    const headers = {
+      "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+      "Cache-Control": "no-cache",
+      ETag: etag,
+    };
+    const inm = req.headers.get("if-none-match");
+    if (inm && inm.split(",").some((t) => t.trim() === etag || t.trim() === "*")) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(file, { headers });
   }
 
   return new Response("Not Found", { status: 404 });

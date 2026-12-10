@@ -54,6 +54,63 @@ describe('Static site', () => {
     const res = await api('/../package.json');
     expect([403, 404]).toContain(res.status);
   });
+
+  test('static files carry an ETag, must revalidate, and answer 304 when unchanged', async () => {
+    const res = await api('/app.js');
+    expect(res.headers.get('cache-control')).toBe('no-cache');
+    expect(res.headers.get('content-type')).toBe('application/javascript; charset=utf-8');
+    const etag = res.headers.get('etag');
+    expect(etag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]+"$/);
+    await res.arrayBuffer();
+
+    const again = await api('/app.js', { headers: { 'If-None-Match': etag } });
+    expect(again.status).toBe(304);
+    expect(again.headers.get('etag')).toBe(etag);
+    expect((await again.arrayBuffer()).byteLength).toBe(0);
+    // Security headers still apply to a 304.
+    expect(again.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const stale = await api('/app.js', { headers: { 'If-None-Match': 'W/"0-0"' } });
+    expect(stale.status).toBe(200);
+  });
+});
+
+describe('Compression', () => {
+  const raw = (path, encoding) =>
+    api(path, { headers: encoding === undefined ? {} : { 'Accept-Encoding': encoding }, decompress: false });
+
+  test('gzips large API and static responses when the client accepts gzip', async () => {
+    for (const path of ['/api/stocks', '/app.js']) {
+      const res = await raw(path, 'gzip, deflate, br');
+      expect(res.headers.get('content-encoding')).toBe('gzip');
+      expect(res.headers.get('vary')).toContain('Accept-Encoding');
+      const gz = new Uint8Array(await res.arrayBuffer());
+      const unzipped = new TextDecoder().decode(Bun.gunzipSync(gz));
+      const plain = await (await raw(path, 'identity')).text();
+      // Prices move between requests, so the API body is checked for shape;
+      // the static file must round-trip exactly.
+      if (path === '/app.js') expect(unzipped).toBe(plain);
+      else expect(JSON.parse(unzipped).length).toBe(JSON.parse(plain).length);
+      expect(gz.byteLength).toBeLessThan(plain.length / 3);
+    }
+  });
+
+  test('sends identity when gzip is not accepted, refused with q=0, or the body is small', async () => {
+    for (const encoding of ['identity', 'br', 'gzip;q=0', '*;q=0']) {
+      const res = await raw('/api/stocks', encoding);
+      expect(res.headers.get('content-encoding')).toBeNull();
+      expect(Array.isArray(await res.json())).toBe(true);
+    }
+    const small = await raw('/api/health', 'gzip');
+    expect(small.headers.get('content-encoding')).toBeNull();
+    expect((await small.json()).status).toBe('ok');
+  });
+
+  test('a wildcard Accept-Encoding allows gzip', async () => {
+    const res = await raw('/api/stocks', '*');
+    expect(res.headers.get('content-encoding')).toBe('gzip');
+    await res.arrayBuffer();
+  });
 });
 
 describe('Market data', () => {
