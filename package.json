@@ -9,10 +9,8 @@
     "dev": "bun --hot src/index.js",
     "build": "bun build ./src/index.js --outdir ./dist --target bun"
   },
-  "dependencies": {
-    "bun": "1.4.5"
-  },
   "devDependencies": {
+    "bun": "1.4.5",
     "playwright": "^1.65.2",
     "typescript": "7.0.2"
   },

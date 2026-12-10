@@ -1,14 +1,9 @@
-FROM oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS deps
-
-WORKDIR /app
-
-# Copy only dependency manifests first for better caching
-COPY package.json bun.lock ./
-
-# Runtime needs no packages from npm (the server only uses Bun built-ins), so
-# skip devDependencies like Playwright and TypeScript to keep them out of the image.
-RUN bun install --frozen-lockfile --production
-
+# The server only uses Bun built-ins ("bun", "node:path"), so the image needs
+# no packages from npm and has no install step: the base image's Bun is the
+# runtime. (The `bun` npm package, a devDependency, isn't needed at runtime;
+# installing it would add a second ~100 MB Bun binary to the image.)
+# If a runtime dependency is ever added, restore an install stage that copies
+# a committed lockfile.
 FROM oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS runner
 
 WORKDIR /app
@@ -22,9 +17,8 @@ RUN apk upgrade --no-cache
 # Create non-root user
 RUN addgroup -S app && adduser -S app -G app
 
-# Copy node_modules from deps stage and the application source
+# Copy the application source
 # (.dockerignore keeps .env, .git, host node_modules etc. out of the context)
-COPY --from=deps /app/node_modules /app/node_modules
 COPY . ./
 
 # Expose app port
