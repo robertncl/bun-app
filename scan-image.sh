@@ -20,8 +20,6 @@ if ! command -v trivy &>/dev/null; then
   echo ""
   echo "Install it from: https://github.com/aquasecurity/trivy/releases"
   echo "Or use: brew install trivy (macOS) / apt-get install trivy (some Linux distros)"
-  echo ""
-  echo "GitHub Actions will run Trivy automatically on push/PR."
   exit 1
 fi
 
