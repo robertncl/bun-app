@@ -218,11 +218,6 @@ This project includes **Trivy** scanning for Docker image vulnerabilities.
 ./scan-image.sh --json       # Output JSON
 ```
 
-**In CI**: the [`trivy-scan.yml`](.github/workflows/trivy-scan.yml) workflow
-automatically scans the image on push to `main`, on PR, and on-demand. Results are
-uploaded to GitHub's Security tab (SARIF format). The workflow runs the app's unit
-tests first to ensure a good build before scanning.
-
 ## Continuous Integration
 
 GitHub Actions installs dependencies, runs `bun test`, and verifies the server boots
