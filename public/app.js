@@ -44,10 +44,17 @@ const PREF_ALERTS = "bt.alerts";
 function readJSONPref(key, fallback) {
   try { return JSON.parse(readPref(key)) ?? fallback; } catch { return fallback; }
 }
-let favorites = new Set([].concat(readJSONPref(PREF_FAVS, [])).filter((x) => typeof x === "string"));
+// Storage is shared with anything else served from this origin (another dev
+// app on localhost:3000, say), so stored values are untrusted input: each
+// alert is rebuilt from validated fields rather than passed through, since
+// its id ends up in markup.
+const SYMBOL_RE = /^[A-Z0-9-]{1,16}$/;
+let favorites = new Set([].concat(readJSONPref(PREF_FAVS, [])).filter((x) => typeof x === "string" && SYMBOL_RE.test(x)));
 // { id, symbol, price (USD), dir: "above" | "below" }
-let alerts = [].concat(readJSONPref(PREF_ALERTS, [])).filter((a) =>
-  a && typeof a.symbol === "string" && Number(a.price) > 0 && (a.dir === "above" || a.dir === "below"));
+let alerts = [].concat(readJSONPref(PREF_ALERTS, []))
+  .filter((a) => a && Number.isSafeInteger(a.id) && typeof a.symbol === "string" && SYMBOL_RE.test(a.symbol) &&
+    Number(a.price) > 0 && Number.isFinite(Number(a.price)) && (a.dir === "above" || a.dir === "below"))
+  .map((a) => ({ id: a.id, symbol: a.symbol, price: Number(a.price), dir: a.dir }));
 let alertPx = "";
 const saveFavorites = () => writePref(PREF_FAVS, JSON.stringify([...favorites]));
 const saveAlerts = () => writePref(PREF_ALERTS, JSON.stringify(alerts));
@@ -425,7 +432,7 @@ function renderAlerts() {
     </form>
     ${alerts.length ? `<ul class="bt-alerts__list">${alerts.map((a) => `<li>
         <span>${esc(alertText(a))}</span>
-        <button type="button" class="mn-btn mn-btn--ghost mn-btn--sm" data-remove-alert="${a.id}"
+        <button type="button" class="mn-btn mn-btn--ghost mn-btn--sm" data-remove-alert="${esc(a.id)}"
           aria-label="${th("alerts.remove", { condition: alertText(a) })}">${th("open.cancel")}</button>
       </li>`).join("")}</ul>` : `<p class="bt-empty-card">${th("alerts.empty")}</p>`}
     <p class="bt-card-note">${th("alerts.note")}</p>`;
