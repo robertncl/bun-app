@@ -833,7 +833,11 @@ function checkQuantity(q, quantity) {
   const onStep = q.step > 1
     ? Number.isInteger(quantity / q.step)
     : Math.abs(roundQty(q, quantity) - quantity) <= Number.EPSILON * Math.max(1, quantity) * 4;
-  if (Number.isFinite(quantity) && quantity > 0 && onStep) return null;
+  // The tolerance above is absolute for small values, so a dust quantity such
+  // as 1e-20 counts as "on step" and rounds to zero lots. A zero-lot fill
+  // divides by zero in the average cost and leaves NaN in the shared account
+  // until restart, so at least one whole lot is required.
+  if (Number.isFinite(quantity) && quantity > 0 && onStep && roundQty(q, quantity) > 0) return null;
   return q.step === 1
     ? { error: "Quantity must be a positive whole number", code: "invalid_quantity", status: 400 }
     : { error: `Quantity must be a positive multiple of ${q.step}`, code: "invalid_step", step: q.step, status: 400 };

@@ -557,6 +557,18 @@ describe('Crypto markets & fractional trading', () => {
     expect(await res.json()).toMatchObject({ code: 'insufficient_funds' });
   });
 
+  test('rejects dust quantities that round to zero lots and leaves the account intact', async () => {
+    for (const [symbol, quantity, code] of [['AAPL', 1e-20, 'invalid_quantity'], ['BTC', 1e-20, 'invalid_step'], ['DOGE', 1e-17, 'invalid_quantity']]) {
+      const res = await postOrder({ symbol, side: 'buy', quantity });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code });
+    }
+    // Nothing was booked, so every P&L figure is still a real number.
+    const p = await (await api('/api/portfolio')).json();
+    for (const key of ['realizedPL', 'unrealizedPL', 'costBasis', 'equity']) expect(Number.isFinite(p[key])).toBe(true);
+    for (const h of p.holdings) expect(Number.isFinite(h.avgCost)).toBe(true);
+  });
+
   test('shares still trade in whole units only', async () => {
     const res = await postOrder({ symbol: 'MSFT', side: 'buy', quantity: 0.5 });
     expect(res.status).toBe(400);
@@ -990,6 +1002,8 @@ describe('Perpetual futures', () => {
     expect((await openPerp({ symbol: 'NOPE', direction: 'long', quantity: 1 })).body).toMatchObject({ code: 'unknown_contract' });
     expect((await openPerp({ symbol: 'BTC-PERP', direction: 'up', quantity: 1 })).body).toMatchObject({ code: 'invalid_direction' });
     expect((await openPerp({ symbol: 'BTC-PERP', direction: 'long', quantity: 0.000015 })).body).toMatchObject({ code: 'invalid_step' });
+    // Dust that rounds to zero coins must not open a zero-size position.
+    expect((await openPerp({ symbol: 'BTC-PERP', direction: 'long', quantity: 1e-20 })).body).toMatchObject({ code: 'invalid_step' });
     for (const leverage of [0, 51, 2.5, 'x']) {
       expect((await openPerp({ symbol: 'BTC-PERP', direction: 'long', quantity: 0.001, leverage })).body).toMatchObject({ code: 'invalid_leverage' });
     }
