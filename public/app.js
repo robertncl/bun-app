@@ -220,8 +220,23 @@ function candleSVG(s, list) {
 }
 
 const candleKey = (symbol) => `${symbol}|${interval}`;
-const candlesURL = (symbol) =>
-  `/api/candles/${encodeURIComponent(symbol)}?interval=${interval}&limit=${CANDLE_COUNT}`;
+const candlesURL = (symbol, limit = CANDLE_COUNT) =>
+  `/api/candles/${encodeURIComponent(symbol)}?interval=${interval}&limit=${limit}`;
+
+// Between full loads only the newest candle changes, so each poll fetches
+// the last two and patches them in. Returns null when the poll shows a new
+// bucket has opened (or anything else it can't patch), so the caller does a
+// full reload instead and the series stays exactly the server's.
+function patchCandles(list, fresh) {
+  const last = list[list.length - 1];
+  if (!last || !fresh.length || fresh[fresh.length - 1].t !== last.t) return null;
+  const next = list.slice();
+  for (const c of fresh) {
+    const i = next.findLastIndex((x) => x.t === c.t);
+    if (i !== -1) next[i] = c;
+  }
+  return next;
+}
 
 async function loadCandles() {
   const symbol = selected;
@@ -1279,10 +1294,19 @@ function syncNav() {
 }
 
 // --- data loop ------------------------------------------------------
+// One poll at a time: the next is scheduled when the previous settles, so a
+// slow server isn't stacked with requests. refresh() is also called straight
+// after an order, so each run is numbered and a response that lands after a
+// newer one has been applied is dropped rather than rolling the UI back.
+let refreshSeq = 0;
+let appliedSeq = 0;
+
 async function refresh() {
+  const seq = ++refreshSeq;
   try {
     const sym = selected;
     const want = sym ? candleKey(sym) : "";
+    const haveCandles = candles.key === want && candles.list.length > 1;
     const get = (u) => fetch(u).then((r) => r.json());
     const [bookURL, tapeURL] = sym ? depthURLs(sym) : [];
     const [s, f, pp, fxq, p, o, open, c, book, tape] = await Promise.all([
@@ -1293,12 +1317,21 @@ async function refresh() {
       get("/api/portfolio"),
       get("/api/orders"),
       get("/api/orders/open"),
-      sym ? get(candlesURL(sym)) : null,
+      sym ? get(candlesURL(sym, haveCandles ? 2 : CANDLE_COUNT)) : null,
       sym ? get(bookURL) : null,
       sym ? get(tapeURL) : null,
     ]);
+    if (seq < appliedSeq) return;
+    appliedSeq = seq;
     // Drop market-specific data if the user switched markets mid-flight.
-    if (c && want === candleKey(selected)) candles = { key: want, list: c.candles };
+    if (c && want === candleKey(selected)) {
+      if (!haveCandles) candles = { key: want, list: c.candles };
+      else if (candles.key === want) {
+        const next = patchCandles(candles.list, c.candles);
+        if (next) candles = { key: want, list: next };
+        else loadCandles();   // a new bucket opened: reload the series
+      }
+    }
     if (book && tape && sym === selected) depth = { key: sym, book, trades: tape.trades };
 
     stocks = {};
@@ -1350,8 +1383,48 @@ async function init() {
   });
   window.addEventListener("scroll", syncNav, { passive: true });
   window.addEventListener("resize", () => fitStatValues($("trade")), { passive: true });
-  refresh();
-  setInterval(refresh, POLL_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  poll();
+}
+
+// A hidden tab can't show the dashboard, so it skips the full refresh and
+// re-render; it only keeps the quotes that price alerts watch fresh, so an
+// alert can still raise a notification in the background. With no alerts
+// set, a hidden tab makes no requests at all. Fills and liquidations that
+// happen meanwhile are toasted by the first full refresh after it's shown.
+const QUOTE_FEEDS = { spot: "/api/stocks", future: "/api/futures", perp: "/api/perps", fx: "/api/forex" };
+
+async function refreshAlertQuotes() {
+  const feeds = new Set(alerts.map((a) => QUOTE_FEEDS[stocks[a.symbol]?.kind]).filter(Boolean));
+  if (!feeds.size) return;
+  const seq = ++refreshSeq;
+  try {
+    const lists = await Promise.all([...feeds].map((u) => fetch(u).then((r) => r.json())));
+    if (seq < appliedSeq) return;
+    appliedSeq = seq;
+    for (const list of lists) for (const q of list) stocks[q.symbol] = q;
+    checkAlerts();
+  } catch (err) {
+    console.error("alert quotes failed:", err);
+  }
+}
+
+let pollTimer = null;
+let polling = false;
+let pollAgain = false;
+
+async function poll() {
+  // Becoming visible mid-poll asks for a full refresh as soon as this one ends.
+  if (polling) { pollAgain = true; return; }
+  polling = true;
+  clearTimeout(pollTimer);
+  try {
+    await (document.hidden ? refreshAlertQuotes() : refresh());
+  } finally {
+    polling = false;
+    pollTimer = setTimeout(poll, pollAgain ? 0 : POLL_MS);
+    pollAgain = false;
+  }
 }
 
 document.addEventListener("DOMContentLoaded", init);
