@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "bun": "1.4.5",
-    "playwright": "^1.65.2",
+    "playwright": "^1.66.0",
     "typescript": "7.0.2"
   },
   "author": "Your Name",
