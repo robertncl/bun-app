@@ -10,9 +10,9 @@
     "build": "bun build ./src/index.js --outdir ./dist --target bun"
   },
   "devDependencies": {
-    "bun": "1.4.5",
-    "playwright": "^1.66.0",
-    "typescript": "7.0.2"
+    "bun": "1.5.0",
+    "playwright": "^1.66.1",
+    "typescript": "7.1.2"
   },
   "author": "Your Name",
   "license": "MIT"
