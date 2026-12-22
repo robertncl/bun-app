@@ -1365,13 +1365,17 @@ async function refresh() {
   }
 }
 
-async function init() {
-  await initI18n();
+async function loadFees() {
   try {
     FEES = await fetch("/api/fees").then((r) => r.json());
   } catch (err) {
     console.error("fee schedule unavailable, using defaults:", err);
   }
+}
+
+async function init() {
+  // Independent of each other, so one round trip rather than a chain of them.
+  await Promise.all([initI18n(), loadFees()]);
   applyStaticText();
   renderPrefs();
   renderTabs();
