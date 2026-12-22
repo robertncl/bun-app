@@ -582,6 +582,7 @@ function tickMarket() {
   }
   if (Date.now() >= nextFunding) settleFunding();
   if (Date.now() >= nextRollover) settleRollover();
+  marketVersion++;
 }
 
 // ---------------------------------------------------------------------------
@@ -747,6 +748,28 @@ function publicQuote(q, includeHistory = false) {
   }
   if (includeHistory) out.history = q.history.slice();
   return out;
+}
+
+// Quote feeds only change when the market ticks, but every open dashboard asks
+// for all four on every poll. Each feed is therefore serialized (and gzipped,
+// if anyone accepts it) at most once per market version. Anything that changes
+// a field publicQuote() reads must bump the version.
+let marketVersion = 0;
+const feedCache = new Map();  // kind -> { version, body, gz }
+
+function quoteFeed(req, kind) {
+  let feed = feedCache.get(kind);
+  if (!feed || feed.version !== marketVersion) {
+    const quotes = Object.values(market).filter((q) => q.kind === kind).map((q) => publicQuote(q));
+    feed = { version: marketVersion, body: JSON.stringify(quotes), gz: null };
+    feedCache.set(kind, feed);
+  }
+  const headers = { "Content-Type": MIME_TYPES[".json"] };
+  // maybeCompress() adds Vary to the identity response and leaves an already
+  // encoded one alone.
+  if (!acceptsGzip(req)) return new Response(feed.body, { headers });
+  feed.gz ??= Bun.gzipSync(feed.body);
+  return new Response(feed.gz, { headers: { ...headers, "Content-Encoding": "gzip", Vary: "Accept-Encoding" } });
 }
 
 function portfolioView() {
@@ -1125,13 +1148,14 @@ export const testing = {
     const q = market[symbol];
     q.raw = q.price = roundPrice(q, price);
     q.updatedAt = Date.now();
+    marketVersion++;
   },
   matchOrders: (symbol) => matchOrders(market[symbol]),
   touch: (symbol) => touch(market[symbol]),
   checkLiquidation: (symbol) => checkCloseout(market[symbol]),
-  settleFunding: () => settleFunding(),
-  settleRollover: (at) => settleRollover(at),
-  setPremium(symbol, premium) { market[symbol].premium = premium; },
+  settleFunding() { settleFunding(); marketVersion++; },
+  settleRollover(at) { settleRollover(at); marketVersion++; },
+  setPremium(symbol, premium) { market[symbol].premium = premium; marketVersion++; },
 };
 
 // ---------------------------------------------------------------------------
@@ -1572,29 +1596,11 @@ async function handleRequest(req) {
       return json({ status: "ok", time: Date.now() });
     }
 
-    if (pathname === "/api/stocks" && req.method === "GET") {
-      return json(
-        Object.values(market)
-          .filter((q) => q.kind === "spot")
-          .map((q) => publicQuote(q)),
-      );
-    }
+    if (pathname === "/api/stocks" && req.method === "GET") return quoteFeed(req, "spot");
 
-    if (pathname === "/api/perps" && req.method === "GET") {
-      return json(
-        Object.values(market)
-          .filter((q) => q.kind === "perp")
-          .map((q) => publicQuote(q)),
-      );
-    }
+    if (pathname === "/api/perps" && req.method === "GET") return quoteFeed(req, "perp");
 
-    if (pathname === "/api/futures" && req.method === "GET") {
-      return json(
-        Object.values(market)
-          .filter((q) => q.kind === "future")
-          .map((q) => publicQuote(q)),
-      );
-    }
+    if (pathname === "/api/futures" && req.method === "GET") return quoteFeed(req, "future");
 
     if (pathname.startsWith("/api/stocks/") && req.method === "GET") {
       let symbol;
@@ -1666,9 +1672,7 @@ async function handleRequest(req) {
       return json({ base: BASE_CURRENCY, indicative: true, rates: displayRates() });
     }
 
-    if (pathname === "/api/forex" && req.method === "GET") {
-      return json(Object.values(market).filter((q) => q.kind === "fx").map((q) => publicQuote(q)));
-    }
+    if (pathname === "/api/forex" && req.method === "GET") return quoteFeed(req, "fx");
 
     const writeHandlers = {
       "/api/orders": placeOrder,
