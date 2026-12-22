@@ -115,6 +115,14 @@ bun run src/index.js      # or: bun run dev   (hot reload)
 
 The server starts on http://localhost:3000.
 
+To block DNS-rebinding attacks, the API only answers requests addressed to `localhost` or an
+IP address. If you serve it under another name (a domain, a LAN hostname, a proxy that
+forwards the original `Host`), list that name in `ALLOWED_HOSTS`:
+
+```sh
+ALLOWED_HOSTS=trade.example.com,my-pc.local bun run src/index.js
+```
+
 ## API
 
 | Method | Endpoint               | Description                                              |
