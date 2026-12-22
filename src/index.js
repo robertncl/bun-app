@@ -877,6 +877,13 @@ function portfolioView() {
 // Order execution (market orders, filled instantly at the current price)
 // ---------------------------------------------------------------------------
 
+// Numeric fields from a request body: a JSON number, or a numeric string.
+// Everything else is NaN, which the checks below reject. A bare Number() would
+// accept `true` and `[5]`, and throws (a 500) on an object whose toString
+// isn't callable.
+const toNumber = (v) =>
+  typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+
 // A quantity must be positive and a whole number of lots. Whole-unit
 // instruments (shares, commodities, futures) keep the original message;
 // fractional ones (crypto) report their lot size so the UI can show it.
@@ -980,8 +987,8 @@ function fillSpot(q, side, qty, price, meta = {}) {
 function placeOrder(req) {
   const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
   const side = typeof req.side === "string" ? req.side.toLowerCase() : "";
-  const quantity = Number(req.quantity);
-  const type = req.type === undefined ? "market" : String(req.type).toLowerCase();
+  const quantity = toNumber(req.quantity);
+  const type = req.type === undefined ? "market" : typeof req.type === "string" ? req.type.toLowerCase() : "";
 
   if (!market[symbol]) {
     return { error: "Unknown symbol", code: "unknown_symbol", status: 400 };
@@ -1019,9 +1026,9 @@ function placeOrder(req) {
     return { order: fillSpot(q, side, qty, touchPx), status: 200 };
   }
 
-  const raw = Number(type === "limit" ? req.price : req.stopPrice);
-  const px = roundPrice(q, raw);
-  if (!Number.isFinite(raw) || px <= 0) {
+  const px = roundPrice(q, toNumber(type === "limit" ? req.price : req.stopPrice));
+  // Checked after rounding, which overflows to Infinity for prices near 1e308.
+  if (!Number.isFinite(px) || px <= 0) {
     return { error: `${type === "limit" ? "Limit" : "Stop"} price must be a positive number`, code: "invalid_price", status: 400 };
   }
   const priceKey = type === "limit" ? "limitPrice" : "stopPrice";
@@ -1108,7 +1115,7 @@ function matchOrders(q) {
 }
 
 function cancelOrder(req) {
-  const id = Number(req.id);
+  const id = toNumber(req.id);
   const o = openOrders.find((x) => x.id === id);
   if (!o) return { error: "No open order with that id", code: "order_not_found", status: 404 };
   openOrders.splice(openOrders.indexOf(o), 1);
@@ -1228,7 +1235,7 @@ function tradeFuture(q, sign, contracts, intent, dirLabel) {
 function openFuture(req) {
   const symbol = typeof req.symbol === "string" ? req.symbol.toUpperCase() : "";
   const direction = typeof req.direction === "string" ? req.direction.toLowerCase() : "";
-  const contracts = Number(req.contracts);
+  const contracts = toNumber(req.contracts);
   const q = market[symbol];
 
   if (!q || q.kind !== "future") {
@@ -1257,7 +1264,7 @@ function closeFuture(req) {
   }
 
   const held = Math.abs(pos.net);
-  let contracts = req.contracts === undefined ? held : Number(req.contracts);
+  let contracts = req.contracts === undefined ? held : toNumber(req.contracts);
   if (!Number.isInteger(contracts) || contracts <= 0) {
     return { error: "Contracts must be a positive whole number", code: "invalid_contracts", status: 400 };
   }
@@ -1424,10 +1431,10 @@ function openMargin(kind, req) {
   if (direction !== "long" && direction !== "short") {
     return { error: "Direction must be 'long' or 'short'", code: "invalid_direction", status: 400 };
   }
-  const quantity = Number(req.quantity);
+  const quantity = toNumber(req.quantity);
   const qtyError = checkQuantity(q, quantity);
   if (qtyError) return qtyError;
-  const leverage = req.leverage === undefined ? rules.defaultLeverage : Number(req.leverage);
+  const leverage = req.leverage === undefined ? rules.defaultLeverage : toNumber(req.leverage);
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > rules.maxLeverage) {
     return { error: `Leverage must be a whole number from 1 to ${rules.maxLeverage}`, code: "invalid_leverage", max: rules.maxLeverage, status: 400 };
   }
@@ -1448,7 +1455,7 @@ function closeMargin(kind, req) {
   const pos = portfolio.margin[symbol];
   if (!pos) return { error: "No open position to close", code: "no_position", status: 400 };
   const held = Math.abs(pos.net);
-  const quantity = req.quantity === undefined ? held : Number(req.quantity);
+  const quantity = req.quantity === undefined ? held : toNumber(req.quantity);
   const qtyError = checkQuantity(q, quantity);
   if (qtyError) return qtyError;
   // A close never flips the position.
