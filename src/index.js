@@ -1543,6 +1543,24 @@ async function readJsonBody(req) {
   }
 }
 
+// DNS rebinding: a page on evil.example can re-point its own name at
+// 127.0.0.1 (or a LAN address) and then call this API as "same-origin", which
+// passes both checks in readJsonBody and lets it read responses too. Its
+// requests still carry the attacker's name in Host, so the API only answers to
+// names that can't be rebound: localhost and IP literals, plus any listed in
+// ALLOWED_HOSTS (comma-separated; "*" accepts every name).
+const ALLOWED_HOSTS = new Set(
+  (process.env.ALLOWED_HOSTS || "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean),
+);
+
+// `hostname` comes from a parsed URL: lowercased, port removed, IPv4 in
+// canonical dotted form and IPv6 in brackets.
+export function isAllowedHost(hostname, allowed = ALLOWED_HOSTS) {
+  return hostname === "localhost" || hostname.endsWith(".localhost") ||
+    hostname.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) ||
+    allowed.has("*") || allowed.has(hostname);
+}
+
 export function startServer(port = 3000) {
   return serve({
     port,
@@ -1567,6 +1585,11 @@ async function handleRequest(req) {
 
   if (pathname.startsWith("/api")) {
     const json = (body, status = 200) => Response.json(body, { status });
+
+    // Health is exempt so probes that use a service name keep working.
+    if (pathname !== "/api/health" && !isAllowedHost(url.hostname)) {
+      return json({ error: "Host not allowed. To serve the API under this name, add it to ALLOWED_HOSTS." }, 403);
+    }
 
     if (pathname === "/api/health") {
       return json({ status: "ok", time: Date.now() });

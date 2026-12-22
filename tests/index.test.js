@@ -1,4 +1,4 @@
-import { startServer, testing } from '../src/index.js';
+import { startServer, testing, isAllowedHost } from '../src/index.js';
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 
 let server;
@@ -449,6 +449,34 @@ describe('Security', () => {
       });
       expect(res.status).toBe(403);
     }
+  });
+
+  test('the API refuses hostnames that could be DNS-rebound', async () => {
+    const Host = `evil.example:${port}`;
+    const cash = async () => (await (await api('/api/portfolio')).json()).cash;
+    const before = await cash();
+    // What a browser sends after a rebind: everything looks same-origin.
+    const write = await api('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin', Origin: `http://${Host}`, Host },
+      body: JSON.stringify({ symbol: 'AAPL', side: 'buy', quantity: 1 }),
+    });
+    expect(write.status).toBe(403);
+    expect(await cash()).toBe(before);
+    expect((await api('/api/portfolio', { headers: { Host } })).status).toBe(403);
+    expect((await api('/api/health', { headers: { Host } })).status).toBe(200);
+    for (const ok of [`localhost:${port}`, `127.0.0.1:${port}`, `192.168.1.42:${port}`, `[::1]:${port}`]) {
+      expect((await api('/api/portfolio', { headers: { Host: ok } })).status).toBe(200);
+    }
+  });
+
+  test('ALLOWED_HOSTS admits extra names exactly, or all with *', () => {
+    const allowed = new Set(['trade.example.com']);
+    expect(isAllowedHost('trade.example.com', allowed)).toBe(true);
+    for (const h of ['example.com', 'x.trade.example.com', 'localhost.evil.example', '127.0.0.1.evil.example', '']) {
+      expect(isAllowedHost(h, allowed)).toBe(false);
+    }
+    expect(isAllowedHost('anything.example', new Set(['*']))).toBe(true);
   });
 
   test('malformed percent-encoding returns 400 without leaking source', async () => {
