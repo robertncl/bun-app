@@ -925,6 +925,47 @@ describe('Limit & stop orders', () => {
   });
 });
 
+describe('Malformed order fields', () => {
+  const post = (path, body) => api(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  // Number() and String() throw on this one.
+  const hostile = { toString: 1, valueOf: 1 };
+
+  test('non-numeric values are a 4xx with a code, never a 500 or a fill', async () => {
+    for (const bad of [hostile, [1], true, null, '', {}]) {
+      const cases = [
+        ['/api/orders', { symbol: 'AAPL', side: 'buy', quantity: bad }, 'invalid_quantity'],
+        ['/api/orders', { symbol: 'AAPL', side: 'buy', quantity: 1, type: bad }, 'invalid_order_type'],
+        ['/api/orders', { symbol: 'AAPL', side: 'buy', quantity: 1, type: 'limit', price: bad }, 'invalid_price'],
+        ['/api/orders', { symbol: 'AAPL', side: 'buy', quantity: 1, type: 'stop', stopPrice: bad }, 'invalid_price'],
+        ['/api/futures/orders', { symbol: 'CL', direction: 'long', contracts: bad }, 'invalid_contracts'],
+        ['/api/perps/orders', { symbol: 'BTC-PERP', direction: 'long', quantity: bad }, 'invalid_step'],
+        ['/api/perps/orders', { symbol: 'BTC-PERP', direction: 'long', quantity: 0.01, leverage: bad }, 'invalid_leverage'],
+        ['/api/orders/cancel', { id: bad }, 'order_not_found'],
+      ];
+      for (const [path, body, code] of cases) {
+        const res = await post(path, body);
+        expect(res.status).toBe(code === 'order_not_found' ? 404 : 400);
+        expect(await res.json()).toMatchObject({ code });
+      }
+    }
+  });
+
+  test('a price that overflows when rounded is rejected, not rested as null', async () => {
+    const res = await post('/api/orders', { symbol: 'BTC', side: 'sell', quantity: 0.001, type: 'limit', price: 1e308 });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'invalid_price' });
+  });
+
+  test('numeric strings are still accepted', async () => {
+    const res = await post('/api/orders', { symbol: 'XOM', side: 'buy', quantity: '1' });
+    expect(res.status).toBe(200);
+    expect((await res.json()).order.quantity).toBe(1);
+    await post('/api/orders', { symbol: 'XOM', side: 'sell', quantity: 1 });
+  });
+});
+
 describe('Trading fees', () => {
   const portfolio = () => api('/api/portfolio').then((r) => r.json());
   const history = () => api('/api/orders').then((r) => r.json());
