@@ -1586,13 +1586,13 @@ async function handleRequest(req) {
   if (pathname.startsWith("/api")) {
     const json = (body, status = 200) => Response.json(body, { status });
 
-    if (pathname === "/api/health") {
-      return json({ status: "ok", time: Date.now() });
+    // Health is exempt so probes that use a service name keep working.
+    if (pathname !== "/api/health" && !isAllowedHost(url.hostname)) {
+      return json({ error: "Host not allowed. To serve the API under this name, add it to ALLOWED_HOSTS." }, 403);
     }
 
-    // After /api/health, so probes that use a service name keep working.
-    if (!isAllowedHost(url.hostname)) {
-      return json({ error: "Host not allowed. To serve the API under this name, add it to ALLOWED_HOSTS." }, 403);
+    if (pathname === "/api/health") {
+      return json({ status: "ok", time: Date.now() });
     }
 
     if (pathname === "/api/stocks" && req.method === "GET") {
