@@ -85,17 +85,15 @@ function loadFont(code) {
 
 async function setLocale(code) {
   const target = LOCALES.some((l) => l.code === code) ? code : DEFAULT_LOCALE;
-  if (!Object.keys(i18n.fallback).length) {
-    i18n.fallback = await fetchMessages(DEFAULT_LOCALE);
-  }
-  try {
-    i18n.messages = target === DEFAULT_LOCALE ? i18n.fallback : await fetchMessages(target);
-    i18n.locale = target;
-  } catch (err) {
-    console.error(err);
-    i18n.messages = i18n.fallback;
-    i18n.locale = DEFAULT_LOCALE;
-  }
+  // Both catalogs are fetched together. A missing translation falls back to
+  // English; missing English is an error for the caller.
+  const [fallback, messages] = await Promise.all([
+    Object.keys(i18n.fallback).length ? i18n.fallback : fetchMessages(DEFAULT_LOCALE),
+    target === DEFAULT_LOCALE ? null : fetchMessages(target).catch((err) => { console.error(err); return null; }),
+  ]);
+  i18n.fallback = fallback;
+  i18n.messages = messages ?? fallback;
+  i18n.locale = messages ? target : DEFAULT_LOCALE;
   formatters.clear();
   const meta = LOCALES.find((l) => l.code === i18n.locale);
   document.documentElement.lang = i18n.locale;
@@ -110,15 +108,19 @@ function setCurrency(code) {
   writePref(PREF_CURRENCY, i18n.currency);
 }
 
-async function initI18n() {
+async function loadRates() {
   try {
     const fx = await fetch("/api/fx").then((r) => r.json());
     if (fx && fx.rates) i18n.rates = fx.rates;
   } catch (err) {
     console.error("fx rates unavailable, showing USD:", err);
   }
+}
+
+async function initI18n() {
   const lang = matchLocale([readPref(PREF_LANG), ...(navigator.languages || [navigator.language])]);
-  await setLocale(lang || DEFAULT_LOCALE);
+  await Promise.all([loadRates(), setLocale(lang || DEFAULT_LOCALE)]);
+  // Needs the rates: a currency without one falls back to USD.
   setCurrency(readPref(PREF_CURRENCY) || BASE_CURRENCY);
 }
 
