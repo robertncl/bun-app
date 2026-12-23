@@ -43,14 +43,14 @@ if [ "$FORMAT" = "json" ]; then
   trivy image "$IMAGE" --format json --output trivy-results.json
   echo "✅ Scan complete. Results saved to trivy-results.json"
 elif [ "$STRICT" = "--strict" ]; then
-  echo "Strict mode: failing on CRITICAL vulnerabilities..."
-  trivy image "$IMAGE" --format table --severity CRITICAL --exit-code 1 || {
+  echo "Strict mode: failing on HIGH or CRITICAL vulnerabilities..."
+  trivy image "$IMAGE" --format table --severity HIGH,CRITICAL --exit-code 1 || {
     echo ""
-    echo "⚠️  CRITICAL vulnerabilities detected. Fix them before pushing."
+    echo "⚠️  HIGH or CRITICAL vulnerabilities detected. Fix them before pushing."
     exit 1
   }
 else
   trivy image "$IMAGE" --format table --severity CRITICAL,HIGH,MEDIUM,LOW
   echo ""
-  echo "✅ Scan complete. Use --strict to fail on CRITICAL vulnerabilities."
+  echo "✅ Scan complete. Use --strict to fail on HIGH or CRITICAL vulnerabilities."
 fi
