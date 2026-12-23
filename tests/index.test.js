@@ -120,6 +120,45 @@ describe('Compression', () => {
   });
 });
 
+describe('Quote feed cache', () => {
+  const FEEDS = { '/api/stocks': 'AAPL', '/api/futures': 'ES', '/api/perps': 'BTC-PERP', '/api/forex': 'EURUSD' };
+  const get = async (path, encoding) => {
+    const res = await api(path, { headers: { 'Accept-Encoding': encoding } });
+    return { res, list: await res.json() };
+  };
+
+  test('gzip and identity clients get the same instruments and headers', async () => {
+    for (const path of Object.keys(FEEDS)) {
+      const gz = await get(path, 'gzip');
+      const id = await get(path, 'identity');
+      expect(gz.res.headers.get('content-encoding')).toBe('gzip');
+      expect(id.res.headers.get('content-encoding')).toBeNull();
+      for (const { res } of [gz, id]) {
+        expect(res.headers.get('vary')).toBe('Accept-Encoding');
+        expect(res.headers.get('content-type')).toContain('application/json');
+        expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+      }
+      const symbols = (l) => l.map((q) => q.symbol);
+      expect(symbols(gz.list)).toEqual(symbols(id.list));
+      expect(gz.list.length).toBeGreaterThan(0);
+    }
+  });
+
+  test('a price change shows up in the very next response, in both encodings', async () => {
+    for (const [path, symbol] of Object.entries(FEEDS)) {
+      const { price: original, priceDecimals } = await (await api('/api/stocks/' + symbol)).json();
+      for (const encoding of ['gzip', 'identity', 'gzip', 'identity']) {
+        const { list: old } = await get(path, encoding);   // make sure a cached copy exists
+        const price = Number((old.find((q) => q.symbol === symbol).price * 1.001).toFixed(priceDecimals));
+        testing.setPrice(symbol, price);
+        const { list } = await get(path, encoding);
+        expect(list.find((q) => q.symbol === symbol).price).toBe(price);
+      }
+      testing.setPrice(symbol, original);
+    }
+  });
+});
+
 describe('Market data', () => {
   test('GET /api/health returns ok', async () => {
     const res = await api('/api/health');
