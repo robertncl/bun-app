@@ -5,8 +5,8 @@ let server;
 let port;
 
 beforeAll(() => {
-  port = 3000 + Math.floor(Math.random() * 1000);
-  server = startServer(port);
+  server = startServer(0);   // any free port
+  port = server.port;
 });
 
 afterAll(() => {
@@ -39,6 +39,13 @@ function closeFuture(body) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+// `actual` is `exact` rounded to cents, so it may be a full half cent away.
+// toBeCloseTo(exact, 2) allows strictly less than that and fails whenever a
+// random price lands on the boundary (3511.50 × 0.05 = 175.575 → 175.58).
+function expectCents(actual, exact) {
+  expect(Math.abs(actual - exact)).toBeLessThanOrEqual(0.005 + 1e-6);
 }
 
 describe('Static site', () => {
@@ -185,7 +192,7 @@ describe('Trading', () => {
     expect(order.total).toBeCloseTo(order.price * 10, 2);
 
     // Cash pays the notional plus the taker fee.
-    expect(order.fee).toBeCloseTo(order.total * 0.001, 2);
+    expectCents(order.fee, order.total * 0.001);
     expect(portfolio.cash).toBeCloseTo(before.cash - order.total - order.fee, 2);
     const held = portfolio.holdings.find((h) => h.symbol === 'AAPL');
     expect(held).toBeDefined();
@@ -619,7 +626,7 @@ describe('Crypto markets & fractional trading', () => {
     expect(buy.status).toBe(200);
     const { order, portfolio } = await buy.json();
     expect(order.quantity).toBe(0.0025);
-    expect(order.total).toBeCloseTo(order.price * 0.0025, 2);
+    expectCents(order.total, order.price * 0.0025);
     expect(portfolio.holdings.find((h) => h.symbol === 'BTC').shares).toBeCloseTo(0.0025, 8);
 
     const sell = await postOrder({ symbol: 'BTC', side: 'sell', quantity: 0.0025 });
@@ -821,7 +828,7 @@ describe('Limit & stop orders', () => {
     const { order, portfolio: after } = await res.json();
     expect(order).toMatchObject({ status: 'open', type: 'limit', limitPrice: limit, quantity: 10 });
     // The reservation covers the notional plus the maker fee it'll pay.
-    expect(order.reserved).toBeCloseTo(limit * 10 * 1.0008, 2);
+    expectCents(order.reserved, limit * 10 * 1.0008);
     expect(after.cash).toBeCloseTo(before.cash - order.reserved, 2);
     expect(after.reserved).toBeCloseTo(before.reserved + order.reserved, 2);
     // Reserved cash is still the account's: equity doesn't drop.
@@ -983,7 +990,7 @@ describe('Trading fees', () => {
     const before = await portfolio();
     const { order, portfolio: after } = await (await postOrder({ symbol: 'XRP', side: 'buy', quantity: 1000 })).json();
     expect(order).toMatchObject({ liquidity: 'taker', feeRate: 0.001 });
-    expect(order.fee).toBeCloseTo(order.total * 0.001, 2);
+    expectCents(order.fee, order.total * 0.001);
     expect(after.cash).toBeCloseTo(before.cash - order.total - order.fee, 2);
     expect(after.feesPaid).toBeCloseTo(before.feesPaid + order.fee, 2);
 
@@ -1001,7 +1008,7 @@ describe('Trading fees', () => {
     testing.matchOrders('XRP');
     const fill = (await history()).find((o) => o.id === order.id);
     expect(fill).toMatchObject({ status: 'filled', liquidity: 'maker', feeRate: 0.0008 });
-    expect(fill.fee).toBeCloseTo(fill.total * 0.0008, 2);
+    expectCents(fill.fee, fill.total * 0.0008);
     const after = await portfolio();
     // Reservation (notional + maker fee) released and spent exactly.
     expect(after.reserved).toBeCloseTo(before.reserved - order.reserved, 2);
@@ -1027,7 +1034,7 @@ describe('Trading fees', () => {
   test('futures trades pay the futures taker fee on notional', async () => {
     const { order } = await (await postFuture({ symbol: 'ZW', direction: 'long', contracts: 1 })).json();
     expect(order).toMatchObject({ liquidity: 'taker', feeRate: 0.0005 });
-    expect(order.fee).toBeCloseTo(order.price * order.multiplier * 0.0005, 2);
+    expectCents(order.fee, order.price * order.multiplier * 0.0005);
     const close = await (await closeFuture({ symbol: 'ZW' })).json();
     expect(close.order.fee).toBeGreaterThan(0);
   });
@@ -1062,8 +1069,8 @@ describe('Perpetual futures', () => {
     expect(status).toBe(200);
     const { order, portfolio: after } = body;
     expect(order).toMatchObject({ kind: 'perp', action: 'open', direction: 'long', quantity: 0.5, leverage: 10 });
-    expect(order.margin).toBeCloseTo((order.price * 0.5) / 10, 2);
-    expect(order.fee).toBeCloseTo(order.price * 0.5 * 0.0005, 2);
+    expectCents(order.margin, (order.price * 0.5) / 10);
+    expectCents(order.fee, order.price * 0.5 * 0.0005);
     expect(after.cash).toBeCloseTo(before.cash - order.margin - order.fee, 2);
     const pos = after.perpPositions.find((p) => p.symbol === 'ETH-PERP');
     expect(pos).toMatchObject({ direction: 'long', quantity: 0.5, leverage: 10 });
@@ -1177,7 +1184,7 @@ describe('Forex', () => {
     expect(status).toBe(200);
     const { order, portfolio: after } = body;
     expect(order).toMatchObject({ kind: 'fx', action: 'open', quantity: 10000, leverage: 30, fee: 0 });
-    expect(order.margin).toBeCloseTo((10000 * order.price) / 30, 2);
+    expectCents(order.margin, (10000 * order.price) / 30);
     expect(after.cash).toBeCloseTo(before.cash - order.margin, 2);
     const pos = after.fxPositions.find((p) => p.symbol === 'EURUSD');
     expect(pos).toMatchObject({ direction: 'long', quantity: 10000, lots: 0.1, leverage: 30 });
@@ -1234,8 +1241,8 @@ describe('Forex', () => {
     testing.settleRollover(tuesday);
     const p1 = await portfolio();
     const daily = Math.round(((notional * fx.NZDUSD.swapShort) / 365) * 100) / 100;
-    expect(p1.swapPL - p0.swapPL).toBeCloseTo(daily, 2);
-    expect(p1.fxPositions.find((p) => p.symbol === 'NZDUSD').swap).toBeCloseTo(daily, 2);
+    expectCents(p1.swapPL - p0.swapPL, daily);
+    expectCents(p1.fxPositions.find((p) => p.symbol === 'NZDUSD').swap, daily);
     testing.settleRollover(Date.UTC(2026, 11, 9, 21));   // Wednesday
     const p2 = await portfolio();
     expect(p2.swapPL - p1.swapPL).toBeCloseTo(daily * 3, 1);

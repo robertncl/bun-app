@@ -2,13 +2,24 @@
 name: Build and Test Bun App
 
 on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
   workflow_dispatch:
+
 permissions:
   contents: read
+
+# A newer push to the same PR replaces the run in progress.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
     - name: Checkout code
@@ -29,7 +40,8 @@ jobs:
 
     - name: Check server starts
       run: |
-        timeout 10s bun run src/index.js &
-        sleep 3
-        kill $! || true
+        bun run src/index.js &
+        server=$!
+        trap 'kill "$server"' EXIT
+        curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:3000/api/health
       shell: bash
