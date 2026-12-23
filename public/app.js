@@ -116,6 +116,19 @@ const qtyCol = (s, n) => fmt.qty(n, stepDecimals(s), { fixed: true });
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const $ = (id) => document.getElementById(id);
 
+// Sets innerHTML only when the markup differs from what this function last put
+// there, and says whether it did (new nodes need their listeners attached).
+// The tables below are re-rendered on every poll but rarely change, and
+// replacing identical nodes costs a parse and layout and drops keyboard focus.
+// An element rendered this way must not have its innerHTML set elsewhere.
+const lastHTML = new WeakMap();
+function setHTML(el, html) {
+  if (lastHTML.get(el) === html) return false;
+  lastHTML.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
+
 // Unit quotes: index futures in points, everything else converted to the
 // display currency. `withSymbol` adds the currency symbol (headers, toasts).
 function quote(s, v, { signed = false, withSymbol = false } = {}) {
@@ -1048,8 +1061,8 @@ async function cancelOrder(id) {
 function renderOpenOrders() {
   const body = $("open-body");
   $("open-meta").textContent = openOrders.length ? t("open.meta", { count: openOrders.length }) : "";
-  if (!openOrders.length) { body.innerHTML = `<p class="bt-empty-card">${th("open.empty")}</p>`; return; }
-  body.innerHTML = tableHTML(
+  if (!openOrders.length) { setHTML(body, `<p class="bt-empty-card">${th("open.empty")}</p>`); return; }
+  const changed = setHTML(body, tableHTML(
     [["open.colPlaced"], ["orders.colOrder"], ["open.colType"], ["orders.colQty", 1], ["open.colPrice", 1], ["open.colHeld", 1], [null]],
     openOrders.map((o) => {
       const inst = stocks[o.symbol] || { kind: "spot" };
@@ -1063,8 +1076,8 @@ function renderOpenOrders() {
         <td class="mn-table__num">${held}</td>
         <td class="bt-actions"><button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-cancel="${o.id}">${th("open.cancel")}</button></td>
       </tr>`;
-    }));
-  body.querySelectorAll("[data-cancel]").forEach((b) =>
+    })));
+  if (changed) body.querySelectorAll("[data-cancel]").forEach((b) =>
     b.addEventListener("click", () => cancelOrder(Number(b.dataset.cancel))));
 }
 
@@ -1149,7 +1162,7 @@ function renderPortfolio() {
 
   const spot = $("spot-body");
   $("spot-meta").textContent = holdings.length ? t("positions.meta", { count: holdings.length }) : "";
-  spot.innerHTML = !holdings.length ? `<p class="bt-empty-card">${th("positions.spotEmpty")}</p>`
+  if (setHTML(spot, !holdings.length ? `<p class="bt-empty-card">${th("positions.spotEmpty")}</p>`
     : tableHTML(
       [["positions.colInstrument"], ["positions.colQty", 1], ["holding.avgCost", 1], ["ticket.price", 1],
        ["holding.value", 1], ["holding.unrealized", 1], [null]],
@@ -1164,12 +1177,11 @@ function renderPortfolio() {
           <td class="mn-table__num bt-pl">${fmt.money(h.marketValue)}</td>
           <td class="mn-table__num bt-pl${plClass(h.unrealizedPL)}">${fmt.money(h.unrealizedPL, { signed: true })}</td>
           ${closeCell(h.symbol, "spot", !(h.available > 0))}</tr>`;
-      }));
-  wireTable(spot);
+      })))) wireTable(spot);
 
   const fut = $("futures-body");
   $("fut-meta").textContent = positions.length ? t("positions.meta", { count: positions.length }) : "";
-  fut.innerHTML = !positions.length ? `<p class="bt-empty-card">${th("positions.futuresEmpty")}</p>`
+  if (setHTML(fut, !positions.length ? `<p class="bt-empty-card">${th("positions.futuresEmpty")}</p>`
     : tableHTML(
       [["positions.colContract"], ["positions.colSide"], ["ticket.contracts", 1], ["positions.colEntry", 1],
        ["positions.colMark", 1], ["stat.notional", 1], ["holding.margin", 1], ["positions.colOpenPL", 1], [null]],
@@ -1184,13 +1196,12 @@ function renderPortfolio() {
           <td class="mn-table__num">${fmt.money(p.margin)}</td>
           <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}</td>
           ${closeCell(p.symbol, "future")}</tr>`;
-      }));
-  wireTable(fut);
+      })))) wireTable(fut);
 
   const perpsEl = $("perps-body");
   const perps = portfolio.perpPositions || [];
   $("perps-meta").textContent = perps.length ? t("positions.meta", { count: perps.length }) : "";
-  perpsEl.innerHTML = !perps.length ? `<p class="bt-empty-card">${th("perp.empty")}</p>`
+  if (setHTML(perpsEl, !perps.length ? `<p class="bt-empty-card">${th("perp.empty")}</p>`
     : tableHTML(
       [["positions.colContract"], ["positions.colSide"], ["perp.colSize", 1], ["positions.colEntry", 1], ["positions.colMark", 1],
        ["perp.colLiq", 1], ["holding.margin", 1], ["perp.colFunding", 1], ["perp.colPL", 1], [null]],
@@ -1206,13 +1217,12 @@ function renderPortfolio() {
           <td class="mn-table__num">${fmt.money(p.funding, { signed: true })}</td>
           <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}<span class="bt-row-name">${fmt.pct(p.roePct)}</span></td>
           ${closeCell(p.symbol, "perp")}</tr>`;
-      }));
-  wireTable(perpsEl);
+      })))) wireTable(perpsEl);
 
   const fxEl = $("fx-body");
   const fxPos = portfolio.fxPositions || [];
   $("fx-meta").textContent = fxPos.length ? t("positions.meta", { count: fxPos.length }) : "";
-  fxEl.innerHTML = !fxPos.length ? `<p class="bt-empty-card">${th("fx.empty")}</p>`
+  if (setHTML(fxEl, !fxPos.length ? `<p class="bt-empty-card">${th("fx.empty")}</p>`
     : tableHTML(
       [["fx.colPair"], ["positions.colSide"], ["fx.colUnits", 1], ["positions.colEntry", 1], ["positions.colMark", 1],
        ["fx.colPips", 1], ["fx.colStopOut", 1], ["holding.margin", 1], ["fx.colSwap", 1], ["perp.colPL", 1], [null]],
@@ -1229,8 +1239,7 @@ function renderPortfolio() {
           <td class="mn-table__num">${fmt.money(p.swap, { signed: true })}</td>
           <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}<span class="bt-row-name">${fmt.pct(p.roePct)}</span></td>
           ${closeCell(p.symbol, "fx")}</tr>`;
-      }));
-  wireTable(fxEl);
+      })))) wireTable(fxEl);
 }
 
 // --- order history ------------------------------------------------------
@@ -1276,8 +1285,8 @@ function renderOrders() {
   $("orders-meta").textContent = orders.length
     ? (orders.length > 25 ? t("orders.metaLatest", { shown: 25, count: orders.length }) : t("orders.meta", { count: orders.length }))
     : "";
-  if (!orders.length) { body.innerHTML = `<p class="bt-empty-card">${th("orders.empty")}</p>`; return; }
-  body.innerHTML = `<div class="bt-table-scroll"><table class="mn-table">
+  if (!orders.length) { setHTML(body, `<p class="bt-empty-card">${th("orders.empty")}</p>`); return; }
+  setHTML(body, `<div class="bt-table-scroll"><table class="mn-table">
     <thead><tr>
       <th scope="col">${th("orders.colTime")}</th><th scope="col">${th("orders.colOrder")}</th>
       <th scope="col" class="mn-table__num">${th("orders.colQty")}</th><th scope="col" class="mn-table__num">${th("orders.colFill")}</th>
@@ -1285,7 +1294,7 @@ function renderOrders() {
       <th scope="col" class="mn-table__num">${th("orders.colFee")}</th><th scope="col">${th("orders.colStatus")}</th>
     </tr></thead>
     <tbody>${orders.slice(0, 25).map(orderRow).join("")}</tbody>
-  </table></div>`;
+  </table></div>`);
 }
 
 // --- nav: mark the section in view as current -----------------------------
