@@ -249,7 +249,7 @@
 .bt-intervals { gap: var(--mn-space-4); }
 .bt-intervals .mn-tab { min-height: 36px; }
 .bt-intervals .mn-tab[aria-pressed="true"] { color: var(--mn-blue); box-shadow: inset 0 -2px 0 var(--mn-blue); }
-.bt-chart__empty { display: grid; place-items: center; aspect-ratio: 690 / 260; color: var(--mn-ink-3); }
+.bt-chart__empty { display: grid; place-items: center; aspect-ratio: 690 / 260; min-height: 260px; color: var(--mn-ink-3); }
 .bt-figure { margin: 0; display: flex; flex-direction: column; gap: var(--mn-space-2); }
 .bt-figure svg { width: 100%; height: auto; display: block; }
 .bt-figure figcaption {
