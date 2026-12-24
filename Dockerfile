@@ -9,6 +9,9 @@ FROM oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c4
 WORKDIR /app
 
 ENV NODE_ENV=production
+# Published ports reach the container through its external interface, so the
+# server's loopback-only default wouldn't be reachable from the host.
+ENV BIND_ADDRESS=0.0.0.0
 
 # Pick up Alpine security fixes that landed after the pinned base image was
 # built (e.g. zlib CVE-2026-4738, fixed in 1.4-r0).

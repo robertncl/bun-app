@@ -1592,9 +1592,13 @@ export function isAllowedHost(hostname, allowed = ALLOWED_HOSTS) {
     allowed.has("*") || allowed.has(hostname);
 }
 
-export function startServer(port = 3000) {
+// There is no login, so whoever can reach the port can trade on the account:
+// listen on this machine only unless BIND_ADDRESS says otherwise (0.0.0.0 for
+// every interface, as the Docker image sets).
+export function startServer(port = 3000, hostname = process.env.BIND_ADDRESS || "127.0.0.1") {
   return serve({
     port,
+    hostname,
     maxRequestBodySize: MAX_BODY_BYTES,
     // Without this, an uncaught exception renders Bun's development error
     // page, which embeds server source and stack traces.

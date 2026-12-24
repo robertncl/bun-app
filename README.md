@@ -113,7 +113,16 @@ bun install
 bun run src/index.js      # or: bun run dev   (hot reload)
 ```
 
-The server starts on http://localhost:3000.
+The server starts on http://localhost:3000 and accepts connections from this machine only:
+there is no login, so anyone who can reach the port can trade on the account. To open it to
+your network (another computer, a phone), set the address to listen on:
+
+```sh
+BIND_ADDRESS=0.0.0.0 bun run src/index.js
+```
+
+The Docker image sets this already. Publish its port with `-p 127.0.0.1:3000:3000` to keep
+the container private to your machine.
 
 To block DNS-rebinding attacks, the API only answers requests addressed to `localhost` or an
 IP address. If you serve it under another name (a domain, a LAN hostname, a proxy that
