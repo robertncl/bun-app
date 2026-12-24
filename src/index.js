@@ -90,6 +90,10 @@ const SECURITY_HEADERS = {
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
   "Cross-Origin-Opener-Policy": "same-origin",
+  // Other sites can't embed or no-cors fetch anything served here.
+  "Cross-Origin-Resource-Policy": "same-origin",
+  // Features the dashboard never uses.
+  "Permissions-Policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
 };
 
 function withSecurityHeaders(res) {
@@ -1605,7 +1609,10 @@ export function startServer(port = 3000) {
       );
     },
     async fetch(req) {
-      return withSecurityHeaders(await maybeCompress(req, await handleRequest(req)));
+      const res = await handleRequest(req);
+      // Account data and live quotes: never kept in a browser or proxy cache.
+      if (new URL(req.url).pathname.startsWith("/api")) res.headers.set("Cache-Control", "no-store");
+      return withSecurityHeaders(await maybeCompress(req, res));
     },
   });
 }
@@ -1727,6 +1734,10 @@ async function handleRequest(req) {
     }
 
     return json({ error: "Not Found" }, 404);
+  }
+
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
 
   // Static files from ./public. Resolve to an absolute path and require it to

@@ -539,6 +539,33 @@ describe('Security', () => {
     }
   });
 
+  test('responses are closed to cross-origin embedding and unused browser features', async () => {
+    for (const path of ['/', '/api/portfolio']) {
+      const res = await api(path);
+      expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+      expect(res.headers.get('permissions-policy')).toContain('camera=()');
+    }
+  });
+
+  test('API responses are never cached, whatever their encoding or status', async () => {
+    for (const path of ['/api/portfolio', '/api/stocks', '/api/nope']) {
+      for (const encoding of ['gzip', 'identity']) {
+        const res = await api(path, { headers: { 'Accept-Encoding': encoding } });
+        expect(res.headers.get('cache-control')).toBe('no-store');
+      }
+    }
+    expect((await api('/app.js')).headers.get('cache-control')).toBe('no-cache');
+  });
+
+  test('static files answer only GET and HEAD', async () => {
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      const res = await api('/', { method });
+      expect(res.status).toBe(405);
+      expect(res.headers.get('allow')).toBe('GET, HEAD');
+    }
+    expect((await api('/', { method: 'HEAD' })).status).toBe(200);
+  });
+
   test('oversized request bodies are refused', async () => {
     const res = await api('/api/orders', {
       method: 'POST',
