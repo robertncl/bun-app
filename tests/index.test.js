@@ -525,6 +525,16 @@ describe('Security', () => {
     expect(isAllowedHost('anything.example', new Set(['*']))).toBe(true);
   });
 
+  test('listens on loopback only unless told otherwise', () => {
+    expect(server.hostname).toBe('127.0.0.1');
+    const open = startServer(0, '0.0.0.0');
+    try {
+      expect(open.hostname).toBe('0.0.0.0');
+    } finally {
+      open.stop(true);
+    }
+  });
+
   test('malformed percent-encoding returns 400 without leaking source', async () => {
     const res = await api('/api/stocks/%E0%A4%A');
     expect(res.status).toBe(400);

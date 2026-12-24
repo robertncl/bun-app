@@ -37,7 +37,8 @@ same Wi-Fi as your dev machine:
 3. Add that host to
    [app/src/main/res/xml/network_security_config.xml](app/src/main/res/xml/network_security_config.xml)
    so cleartext HTTP is allowed.
-4. Make sure the Bun server binds to all interfaces (it does by default).
+4. Start the Bun server on all interfaces (by default it only accepts local
+   connections): `BIND_ADDRESS=0.0.0.0 bun run dev`.
 
 ## Building from the command line
 
