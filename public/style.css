@@ -172,8 +172,8 @@
 .bt-markets { flex: 1 1 389px; }
 .bt-markets__head { display: flex; flex-direction: column; gap: var(--mn-space-3); }
 .bt-markets .mn-input { width: 100%; }
-.bt-asset-tabs { overflow-x: auto; scrollbar-width: none; }
-.bt-asset-tabs::-webkit-scrollbar { display: none; }
+/* Eight tabs don't fit one line; wrap so none is hidden off the edge. */
+.bt-asset-tabs { flex-wrap: wrap; row-gap: 0; }
 .bt-asset-tabs .mn-tab { white-space: nowrap; }
 
 .bt-market-scroll { max-height: 640px; overflow-y: auto; margin-top: var(--mn-space-2); }
