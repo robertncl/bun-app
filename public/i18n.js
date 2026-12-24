@@ -67,6 +67,14 @@ function matchLocale(tags) {
   return null;
 }
 
+const preferredLocale = () =>
+  matchLocale([readPref(PREF_LANG), ...(navigator.languages || [navigator.language])]);
+
+// This script runs in <head>, so the direction is set before the first paint;
+// waiting for the catalog would paint a right-to-left page left-to-right and
+// then mirror it. setLocale() has the final say.
+document.documentElement.dir = LOCALES.find((l) => l.code === preferredLocale())?.dir || "ltr";
+
 async function fetchMessages(code) {
   const res = await fetch(`locales/${code}.json`);
   if (!res.ok) throw new Error(`locale ${code}: HTTP ${res.status}`);
@@ -118,7 +126,7 @@ async function loadRates() {
 }
 
 async function initI18n() {
-  const lang = matchLocale([readPref(PREF_LANG), ...(navigator.languages || [navigator.language])]);
+  const lang = preferredLocale();
   await Promise.all([loadRates(), setLocale(lang || DEFAULT_LOCALE)]);
   // Needs the rates: a currency without one falls back to USD.
   setCurrency(readPref(PREF_CURRENCY) || BASE_CURRENCY);
