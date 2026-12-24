@@ -195,13 +195,32 @@ const sparkSVG = (values) =>
 // a rising candle is hollow (paper body, ink outline), a falling one solid
 // ink, the long-standing monochrome convention. Volume sits underneath in
 // rule grey; the latest close is the chart's one blue mark.
+//
+// The drawing is as wide as its card up to 690 units, and only scales up from
+// there. Drawing 690 units on a phone would shrink the 11px axis labels to 5px.
+const CHART_MAX_W = 690;
+let chartW = CHART_MAX_W;   // kept current by watchChartWidth()
+
+function watchChartWidth() {
+  new ResizeObserver(([entry]) => {
+    const w = Math.min(CHART_MAX_W, Math.round(entry.contentRect.width));
+    if (w <= 0 || w === chartW) return;
+    chartW = w;
+    if (stocks[selected]) renderChart();   // else the first quotes will draw it
+  }).observe($("chart-card"));
+}
+
 function candleSVG(s, list) {
   if (list.length < 2) return "";
-  const W = 600, TOP = 10, PRICE_H = 180, VOL_TOP = 205, VOL_H = 45;
+  const TOP = 10, PRICE_H = 180, VOL_TOP = 205, VOL_H = 45;
   const hi = Math.max(...list.map((c) => c.h)), lo = Math.min(...list.map((c) => c.l));
   const range = hi - lo || 1;
   const y = (v) => TOP + ((hi - v) / range) * PRICE_H;
   const maxV = Math.max(...list.map((c) => c.v)) || 1;
+  // Room for the longest price label: about 7 units a character at 12px.
+  const labelLen = Math.max(...[hi, lo, list[list.length - 1].c].map((v) => quote(s, v).length));
+  const axis = Math.max(chartW < CHART_MAX_W ? 48 : 90, labelLen * 7 + 12);
+  const W = chartW - axis;
   const slot = W / list.length, body = Math.max(1, slot * 0.62);
   const f = (n) => n.toFixed(1);
   const last = list[list.length - 1];
@@ -230,9 +249,9 @@ function candleSVG(s, list) {
     symbol: s.symbol, interval: t("chart.tf." + interval),
     open: quote(s, last.o), high: quote(s, last.h), low: quote(s, last.l), close: quote(s, last.c),
   });
-  return `<svg viewBox="0 0 690 260" role="img" aria-label="${esc(label)}">
+  return `<svg viewBox="0 0 ${chartW} 260" role="img" aria-label="${esc(label)}">
     ${grid}
-    <line x1="0" y1="${VOL_TOP + VOL_H}" x2="690" y2="${VOL_TOP + VOL_H}" stroke="var(--mn-rule-strong)"/>
+    <line x1="0" y1="${VOL_TOP + VOL_H}" x2="${chartW}" y2="${VOL_TOP + VOL_H}" stroke="var(--mn-rule-strong)"/>
     ${sticks}
     <line x1="0" y1="${f(lastY)}" x2="${W}" y2="${f(lastY)}" stroke="var(--mn-data-highlight)" stroke-dasharray="3 3"/>
     <text x="${W + 8}" y="${f(lastY + 4)}" font-size="12" font-weight="600" fill="var(--mn-data-highlight)" font-family="var(--mn-font-sans)">${esc(quote(s, last.c))}</text>
@@ -1402,6 +1421,7 @@ async function init() {
     rerenderAll();
   });
   window.addEventListener("scroll", syncNav, { passive: true });
+  watchChartWidth();
   window.addEventListener("resize", () => fitStatValues($("trade")), { passive: true });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
   poll();
