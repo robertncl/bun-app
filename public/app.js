@@ -116,17 +116,74 @@ const qtyCol = (s, n) => fmt.qty(n, stepDecimals(s), { fixed: true });
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const $ = (id) => document.getElementById(id);
 
-// Sets innerHTML only when the markup differs from what this function last put
-// there, and says whether it did (new nodes need their listeners attached).
-// The tables below are re-rendered on every poll but rarely change, and
-// replacing identical nodes costs a parse and layout and drops keyboard focus.
-// An element rendered this way must not have its innerHTML set elsewhere.
+// Renders markup into an element by changing only what differs from the nodes
+// already there. The live sections re-render on every poll; replacing their
+// nodes each time would drop keyboard focus, lose a click whose press and
+// release straddle a poll, and redo layout for rows that didn't change.
+// Nodes outlive a render, so listeners go on the container (see onClick), and
+// an element rendered this way must not have its innerHTML set elsewhere.
 const lastHTML = new WeakMap();
 function setHTML(el, html) {
-  if (lastHTML.get(el) === html) return false;
+  if (lastHTML.get(el) === html) return;
   lastHTML.set(el, html);
-  el.innerHTML = html;
-  return true;
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  syncChildren(el, next.content);
+}
+
+// Children are matched by position, except those with a data-key (table rows),
+// which are matched by it: a row's node, and the focused or half-clicked
+// button in it, must never turn into another instrument's when the order
+// changes.
+const keyOf = (node) => node?.dataset?.key;
+
+function syncChildren(el, next) {
+  const wanted = new Map([...next.children].filter(keyOf).map((n) => [keyOf(n), n]));
+  const existing = new Map();
+  for (const node of [...el.children]) {
+    const key = keyOf(node);
+    if (key && !wanted.has(key)) node.remove();
+    else if (key) existing.set(key, node);
+  }
+  let cur = el.firstChild;
+  for (const want of [...next.childNodes]) {
+    const key = keyOf(want);
+    if (key !== keyOf(cur)) {
+      const match = existing.get(key);
+      if (!match) { el.insertBefore(want, cur); continue; }
+      el.insertBefore(match, cur);
+      cur = match;
+    }
+    if (!cur) { el.appendChild(want); continue; }
+    const after = cur.nextSibling;
+    if (cur.nodeName !== want.nodeName) el.replaceChild(want, cur);
+    else if (cur.nodeType === Node.ELEMENT_NODE) { syncAttributes(cur, want); syncChildren(cur, want); }
+    else if (cur.data !== want.data) cur.data = want.data;
+    cur = after;
+  }
+  while (cur) {
+    const after = cur.nextSibling;
+    cur.remove();
+    cur = after;
+  }
+}
+
+function syncAttributes(cur, want) {
+  for (const { name, value } of want.attributes) {
+    if (cur.getAttribute(name) !== value) cur.setAttribute(name, value);
+  }
+  for (const { name } of [...cur.attributes]) {
+    if (!want.hasAttribute(name)) cur.removeAttribute(name);
+  }
+}
+
+// One click listener on a container for every element in it matching
+// `selector`, present or future.
+function onClick(id, selector, handle) {
+  $(id).addEventListener("click", (e) => {
+    const target = e.target.closest(selector);
+    if (target && !target.disabled) handle(target);
+  });
 }
 
 // Unit quotes: index futures in points, everything else converted to the
@@ -366,16 +423,9 @@ function fitStatValues(root) {
 
 // --- asset tabs + market list -------------------------------------------
 function renderTabs() {
-  const el = $("asset-tabs");
-  el.innerHTML = ASSET_TABS.map((id) =>
+  setHTML($("asset-tabs"), ASSET_TABS.map((id) =>
     `<button class="mn-tab" role="tab" data-filter="${id}" aria-selected="${id === assetFilter}">${th("tabs." + id)}</button>`
-  ).join("");
-  el.querySelectorAll(".mn-tab").forEach((b) =>
-    b.addEventListener("click", () => {
-      assetFilter = b.dataset.filter;
-      renderTabs();
-      renderMarketList();
-    }));
+  ).join(""));
 }
 
 function visibleStocks() {
@@ -393,7 +443,7 @@ function rowHTML(s) {
   const fav = favorites.has(s.symbol);
   const bell = alerts.some((a) => a.symbol === s.symbol)
     ? `${ICON_BELL}<span class="sr-only">${th("alerts.set")}</span>` : "";
-  return `<tr data-symbol="${esc(s.symbol)}" aria-selected="${sel}">
+  return `<tr data-key="${esc(s.symbol)}" data-symbol="${esc(s.symbol)}" aria-selected="${sel}">
     <td class="bt-col-star"><button type="button" class="bt-star" data-star="${esc(s.symbol)}" aria-pressed="${fav}"
       aria-label="${th(fav ? "markets.unstar" : "markets.star", { symbol: s.symbol })}">${fav ? "★" : "☆"}</button></td>
     <td>
@@ -417,20 +467,9 @@ function renderMarketList() {
     ? t("markets.count", { count: total })
     : t("markets.countFiltered", { shown: items.length, total });
   $("col-price").textContent = assetFilter === "forex" ? t("fx.colRate") : t("markets.colPrice", { currency: i18n.currency });
-  const list = $("market-list");
   const empty = assetFilter === "fav" && !favorites.size && !searchTerm.trim()
     ? th("markets.noFavorites") : th("markets.noMatch", { term: searchTerm.trim() });
-  list.innerHTML = items.map(rowHTML).join("") || `<tr><td colspan="4" class="bt-empty">${empty}</td></tr>`;
-  list.querySelectorAll("tr[data-symbol]").forEach((r) =>
-    r.addEventListener("click", () => selectStock(r.dataset.symbol)));
-  list.querySelectorAll("[data-star]").forEach((b) =>
-    b.addEventListener("click", (e) => {
-      e.stopPropagation(); // starring isn't selecting
-      const sym = b.dataset.star;
-      favorites.has(sym) ? favorites.delete(sym) : favorites.add(sym);
-      saveFavorites();
-      renderMarketList();
-    }));
+  setHTML($("market-list"), items.map(rowHTML).join("") || `<tr><td colspan="4" class="bt-empty">${empty}</td></tr>`);
 }
 
 // --- price alerts ------------------------------------------------------
@@ -514,7 +553,7 @@ function checkAlerts() {
 function renderChart() {
   const s = stocks[selected];
   const card = $("chart-card");
-  if (!s) { card.innerHTML = `<h2 id="chart-h" class="bt-card-title">${th("chart.loading")}</h2>`; return; }
+  if (!s) { setHTML(card, `<h2 id="chart-h" class="bt-card-title">${th("chart.loading")}</h2>`); return; }
 
   const pips = (v) => t("fx.pips", { count: Math.round((v / s.pipSize) * 10) / 10 });
   const stats = isFx(s)
@@ -533,7 +572,7 @@ function renderChart() {
   const list = candles.key === candleKey(s.symbol) ? candles.list : [];
   const span = list.length > 1 ? list[list.length - 1].t - list[0].t : 0;
   const withDate = span >= 20 * 60 * 60 * 1000;
-  card.innerHTML = `
+  setHTML(card, `
     <div class="bt-chart__head">
       <div class="bt-chart__sym">
         <h2 id="chart-h" class="bt-chart__title"><span class="mono">${esc(s.symbol)}</span> <span class="bt-chart__name">${esc(s.name)}</span></h2>
@@ -555,15 +594,7 @@ function renderChart() {
     </figure>
     <dl class="bt-stats">
       ${stats.map(([k, v]) => `<div><dt>${th(k)}</dt><dd>${v}</dd></div>`).join("")}
-    </dl>`;
-  card.querySelectorAll("[data-interval]").forEach((b) =>
-    b.addEventListener("click", () => {
-      if (b.dataset.interval === interval) return;
-      interval = b.dataset.interval;
-      writePref(PREF_INTERVAL, interval);
-      renderChart();
-      loadCandles();
-    }));
+    </dl>`);
 }
 
 // --- order book + recent trades ---------------------------------------
@@ -595,7 +626,9 @@ function renderDepth() {
   const s = stocks[selected];
   const bookEl = $("book-body"), tapeEl = $("tape-body");
   if (!s || depth.key !== s.symbol || !depth.book) {
-    bookEl.innerHTML = tapeEl.innerHTML = `<p class="bt-empty-card">${th("chart.loading")}</p>`;
+    const loading = `<p class="bt-empty-card">${th("chart.loading")}</p>`;
+    setHTML(bookEl, loading);
+    setHTML(tapeEl, loading);
     return;
   }
   const { book, trades } = depth;
@@ -610,7 +643,7 @@ function renderDepth() {
     </tr>`;
   const label = (key) => `<tr class="bt-book__label"><th scope="rowgroup" colspan="3">${th(key)}</th></tr>`;
   const spreadPct = fmt.pct((book.spread / s.price) * 100, { digits: 3, signed: false });
-  bookEl.innerHTML = `<table class="mn-table bt-book">
+  setHTML(bookEl, `<table class="mn-table bt-book">
     <thead><tr>
       <th scope="col" class="mn-table__num">${th("markets.colPrice", { currency: pxUnit(s) })}</th>
       <th scope="col" class="mn-table__num">${th("depth.colSize", { symbol: isFx(s) ? s.base : s.symbol })}</th>
@@ -623,17 +656,9 @@ function renderDepth() {
     </td></tr></tbody>
     <tbody>${label("depth.bids")}${book.bids.map((l) => level(l, "bid")).join("")}</tbody>
   </table>
-  <p class="bt-card-note">${th("depth.note")}</p>`;
-  bookEl.querySelectorAll("[data-price]").forEach((b) =>
-    b.addEventListener("click", () => {
-      orderType = "limit";
-      triggerPx = Number(b.dataset.price);
-      triggerFor = [s.symbol, side, "limit"].join("|");
-      renderTicket();
-      $("trigger")?.focus();
-    }));
+  <p class="bt-card-note">${th("depth.note")}</p>`);
 
-  tapeEl.innerHTML = !trades.length ? `<p class="bt-empty-card">${th("depth.noTrades")}</p>` : `<table class="mn-table bt-tape">
+  setHTML(tapeEl, !trades.length ? `<p class="bt-empty-card">${th("depth.noTrades")}</p>` : `<table class="mn-table bt-tape">
     <thead><tr>
       <th scope="col">${th("orders.colTime")}</th>
       <th scope="col">${th("positions.colSide")}</th>
@@ -646,7 +671,7 @@ function renderDepth() {
       <td class="mn-table__num">${quote(s, tr.price)}</td>
       <td class="mn-table__num">${qtyCol(s, tr.size)}</td>
     </tr>`).join("")}</tbody>
-  </table>`;
+  </table>`);
 }
 
 // --- ticket ----------------------------------------------------------
@@ -923,7 +948,7 @@ function updateTicket() {
 function renderHolding() {
   const s = stocks[selected];
   const card = $("holding-card");
-  if (!s) { card.innerHTML = ""; card.hidden = true; return; }
+  if (!s) { setHTML(card, ""); card.hidden = true; return; }
   card.hidden = false;
   const fut = isFuture(s);
   const perp = isPerp(s);
@@ -969,10 +994,10 @@ function renderHolding() {
       ${item("holding.unrealized", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL))}
     </dl>`;
   }
-  card.innerHTML = `
+  setHTML(card, `
     <h2 id="holding-h" class="bt-card-title">${th("holding.title", { symbol: s.symbol })}</h2>
     ${body}
-    <a class="bt-holding__link" href="${isFx(s) ? "#forex" : perp ? "#perps" : fut ? "#futures" : "#portfolio"}">${th("holding.seeAll")}</a>`;
+    <a class="bt-holding__link" href="${isFx(s) ? "#forex" : perp ? "#perps" : fut ? "#futures" : "#portfolio"}">${th("holding.seeAll")}</a>`);
 }
 
 function renderTicket() {
@@ -1062,12 +1087,12 @@ function renderOpenOrders() {
   const body = $("open-body");
   $("open-meta").textContent = openOrders.length ? t("open.meta", { count: openOrders.length }) : "";
   if (!openOrders.length) { setHTML(body, `<p class="bt-empty-card">${th("open.empty")}</p>`); return; }
-  const changed = setHTML(body, tableHTML(
+  setHTML(body, tableHTML(
     [["open.colPlaced"], ["orders.colOrder"], ["open.colType"], ["orders.colQty", 1], ["open.colPrice", 1], ["open.colHeld", 1], [null]],
     openOrders.map((o) => {
       const inst = stocks[o.symbol] || { kind: "spot" };
       const held = o.side === "buy" ? fmt.money(o.reserved) : `${qtyText(inst, o.reserved)} ${esc(o.symbol)}`;
-      return `<tr>
+      return `<tr data-key="${o.id}">
         <td class="bt-time">${fmt.time(o.createdAt)}</td>
         <td><strong>${esc(sideLabel(o.side))}</strong> <span class="mono">${esc(o.symbol)}</span></td>
         <td>${th(TYPE_LABEL[o.type])}</td>
@@ -1077,8 +1102,6 @@ function renderOpenOrders() {
         <td class="bt-actions"><button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-cancel="${o.id}">${th("open.cancel")}</button></td>
       </tr>`;
     })));
-  if (changed) body.querySelectorAll("[data-cancel]").forEach((b) =>
-    b.addEventListener("click", () => cancelOrder(Number(b.dataset.cancel))));
 }
 
 // Toast resting orders that filled (or were rejected) since the last poll,
@@ -1148,13 +1171,6 @@ const instrumentCell = (symbol, name) =>
 const closeCell = (symbol, kind, disabled = false) =>
   `<td class="bt-actions"><button type="button" class="mn-btn mn-btn--${kind === "future" ? "secondary" : "ghost"} mn-btn--sm" data-close="${esc(symbol)}" data-kind="${kind}"${disabled ? " disabled" : ""}>${th("side.close")}</button></td>`;
 
-function wireTable(body) {
-  body.querySelectorAll(".bt-row-btn").forEach((b) =>
-    b.addEventListener("click", () => selectStock(b.dataset.symbol)));
-  body.querySelectorAll("[data-close]").forEach((b) =>
-    b.addEventListener("click", () => closePosition(b.dataset.close, b.dataset.kind)));
-}
-
 function renderPortfolio() {
   if (!portfolio) return;
   const holdings = portfolio.holdings || [];
@@ -1162,7 +1178,7 @@ function renderPortfolio() {
 
   const spot = $("spot-body");
   $("spot-meta").textContent = holdings.length ? t("positions.meta", { count: holdings.length }) : "";
-  if (setHTML(spot, !holdings.length ? `<p class="bt-empty-card">${th("positions.spotEmpty")}</p>`
+  setHTML(spot, !holdings.length ? `<p class="bt-empty-card">${th("positions.spotEmpty")}</p>`
     : tableHTML(
       [["positions.colInstrument"], ["positions.colQty", 1], ["holding.avgCost", 1], ["ticket.price", 1],
        ["holding.value", 1], ["holding.unrealized", 1], [null]],
@@ -1170,24 +1186,24 @@ function renderPortfolio() {
         const inst = stocks[h.symbol] || { kind: "spot" };
         const onHold = h.reserved > 0
           ? `<span class="bt-row-name">${th("holding.inOrders", { count: qtyText(inst, h.reserved) })}</span>` : "";
-        return `<tr>${instrumentCell(h.symbol, h.name)}
+        return `<tr data-key="${esc(h.symbol)}">${instrumentCell(h.symbol, h.name)}
           <td class="mn-table__num">${qtyText(inst, h.shares)}${onHold}</td>
           <td class="mn-table__num">${quote(inst, h.avgCost)}</td>
           <td class="mn-table__num">${quote(inst, h.price)}</td>
           <td class="mn-table__num bt-pl">${fmt.money(h.marketValue)}</td>
           <td class="mn-table__num bt-pl${plClass(h.unrealizedPL)}">${fmt.money(h.unrealizedPL, { signed: true })}</td>
           ${closeCell(h.symbol, "spot", !(h.available > 0))}</tr>`;
-      })))) wireTable(spot);
+      })));
 
   const fut = $("futures-body");
   $("fut-meta").textContent = positions.length ? t("positions.meta", { count: positions.length }) : "";
-  if (setHTML(fut, !positions.length ? `<p class="bt-empty-card">${th("positions.futuresEmpty")}</p>`
+  setHTML(fut, !positions.length ? `<p class="bt-empty-card">${th("positions.futuresEmpty")}</p>`
     : tableHTML(
       [["positions.colContract"], ["positions.colSide"], ["ticket.contracts", 1], ["positions.colEntry", 1],
        ["positions.colMark", 1], ["stat.notional", 1], ["holding.margin", 1], ["positions.colOpenPL", 1], [null]],
       positions.map((p) => {
         const inst = stocks[p.symbol] || { kind: "future" };
-        return `<tr>${instrumentCell(p.symbol, p.leverage ? `${p.name} · ${lev(p.leverage)}` : p.name)}
+        return `<tr data-key="${esc(p.symbol)}">${instrumentCell(p.symbol, p.leverage ? `${p.name} · ${lev(p.leverage)}` : p.name)}
           <td><span class="mn-badge">${esc(sideLabel(p.direction))}</span></td>
           <td class="mn-table__num">${fmt.int(p.contracts)}</td>
           <td class="mn-table__num">${quote(inst, p.entry)}</td>
@@ -1196,18 +1212,18 @@ function renderPortfolio() {
           <td class="mn-table__num">${fmt.money(p.margin)}</td>
           <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}</td>
           ${closeCell(p.symbol, "future")}</tr>`;
-      })))) wireTable(fut);
+      })));
 
   const perpsEl = $("perps-body");
   const perps = portfolio.perpPositions || [];
   $("perps-meta").textContent = perps.length ? t("positions.meta", { count: perps.length }) : "";
-  if (setHTML(perpsEl, !perps.length ? `<p class="bt-empty-card">${th("perp.empty")}</p>`
+  setHTML(perpsEl, !perps.length ? `<p class="bt-empty-card">${th("perp.empty")}</p>`
     : tableHTML(
       [["positions.colContract"], ["positions.colSide"], ["perp.colSize", 1], ["positions.colEntry", 1], ["positions.colMark", 1],
        ["perp.colLiq", 1], ["holding.margin", 1], ["perp.colFunding", 1], ["perp.colPL", 1], [null]],
       perps.map((p) => {
         const inst = stocks[p.symbol] || { kind: "perp" };
-        return `<tr>${instrumentCell(p.symbol, `${p.name} · ${lev(p.leverage)}`)}
+        return `<tr data-key="${esc(p.symbol)}">${instrumentCell(p.symbol, `${p.name} · ${lev(p.leverage)}`)}
           <td><span class="mn-badge">${esc(sideLabel(p.direction))}</span></td>
           <td class="mn-table__num">${qtyText(inst, p.quantity)}</td>
           <td class="mn-table__num">${quote(inst, p.entry)}</td>
@@ -1217,18 +1233,18 @@ function renderPortfolio() {
           <td class="mn-table__num">${fmt.money(p.funding, { signed: true })}</td>
           <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}<span class="bt-row-name">${fmt.pct(p.roePct)}</span></td>
           ${closeCell(p.symbol, "perp")}</tr>`;
-      })))) wireTable(perpsEl);
+      })));
 
   const fxEl = $("fx-body");
   const fxPos = portfolio.fxPositions || [];
   $("fx-meta").textContent = fxPos.length ? t("positions.meta", { count: fxPos.length }) : "";
-  if (setHTML(fxEl, !fxPos.length ? `<p class="bt-empty-card">${th("fx.empty")}</p>`
+  setHTML(fxEl, !fxPos.length ? `<p class="bt-empty-card">${th("fx.empty")}</p>`
     : tableHTML(
       [["fx.colPair"], ["positions.colSide"], ["fx.colUnits", 1], ["positions.colEntry", 1], ["positions.colMark", 1],
        ["fx.colPips", 1], ["fx.colStopOut", 1], ["holding.margin", 1], ["fx.colSwap", 1], ["perp.colPL", 1], [null]],
       fxPos.map((p) => {
         const inst = stocks[p.symbol] || { kind: "fx", priceDecimals: 5 };
-        return `<tr>${instrumentCell(p.symbol, `${p.name} · ${lev(p.leverage)}`)}
+        return `<tr data-key="${esc(p.symbol)}">${instrumentCell(p.symbol, `${p.name} · ${lev(p.leverage)}`)}
           <td><span class="mn-badge">${esc(sideLabel(p.direction))}</span></td>
           <td class="mn-table__num">${fmt.int(p.quantity)}<span class="bt-row-name">${th("fx.lot", { count: p.lots })}</span></td>
           <td class="mn-table__num">${quote(inst, p.entry)}</td>
@@ -1239,7 +1255,7 @@ function renderPortfolio() {
           <td class="mn-table__num">${fmt.money(p.swap, { signed: true })}</td>
           <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}<span class="bt-row-name">${fmt.pct(p.roePct)}</span></td>
           ${closeCell(p.symbol, "fx")}</tr>`;
-      })))) wireTable(fxEl);
+      })));
 }
 
 // --- order history ------------------------------------------------------
@@ -1382,6 +1398,45 @@ async function loadFees() {
   }
 }
 
+// Clicks inside the sections setHTML() renders.
+function wireClicks() {
+  onClick("asset-tabs", "[data-filter]", (b) => {
+    assetFilter = b.dataset.filter;
+    renderTabs();
+    renderMarketList();
+  });
+  // The star sits inside the row; starring isn't selecting.
+  onClick("market-list", "[data-star], tr[data-symbol]", (el) => {
+    const sym = el.dataset.star;
+    if (!sym) { selectStock(el.dataset.symbol); return; }
+    favorites.has(sym) ? favorites.delete(sym) : favorites.add(sym);
+    saveFavorites();
+    renderMarketList();
+  });
+  onClick("chart-card", "[data-interval]", (b) => {
+    if (b.dataset.interval === interval) return;
+    interval = b.dataset.interval;
+    writePref(PREF_INTERVAL, interval);
+    renderChart();
+    loadCandles();
+  });
+  // A price in a spot book pre-fills a limit order there.
+  onClick("book-body", "[data-price]", (b) => {
+    orderType = "limit";
+    triggerPx = Number(b.dataset.price);
+    triggerFor = [selected, side, "limit"].join("|");
+    renderTicket();
+    // The ticket is rebuilt only if its shape changed, so set the field too.
+    $("trigger").value = triggerPx;
+    $("trigger").focus();
+  });
+  for (const id of ["spot-body", "futures-body", "perps-body", "fx-body"]) {
+    onClick(id, ".bt-row-btn", (b) => selectStock(b.dataset.symbol));
+    onClick(id, "[data-close]", (b) => closePosition(b.dataset.close, b.dataset.kind));
+  }
+  onClick("open-body", "[data-cancel]", (b) => cancelOrder(Number(b.dataset.cancel)));
+}
+
 async function init() {
   // Independent of each other, so one round trip rather than a chain of them.
   await Promise.all([initI18n(), loadFees()]);
@@ -1389,6 +1444,7 @@ async function init() {
   renderPrefs();
   renderTabs();
   renderFooter();
+  wireClicks();
   $("search").addEventListener("input", (e) => {
     searchTerm = e.target.value;
     renderMarketList();
