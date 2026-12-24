@@ -66,7 +66,9 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
 - **Derivatives trading** — cash-settled futures that trade on **margin** (leverage =
   1 ⁄ margin rate), can be held **long _or_ short**, and are **marked to market**
   continuously. Each contract controls a `multiplier` of the underlying, so notional =
-  price × multiplier and only a fraction is locked as margin. Positions can be opened,
+  price × multiplier and only a fraction is locked as margin. Margin is isolated: a position
+  whose equity falls to the maintenance margin (0.5% of notional) is **liquidated** and its
+  margin lost, so a loss never exceeds the margin. Positions can be opened,
   added to, partially closed, fully closed, or flipped from one side to the other.
 - **Trading dashboard** — asset-class tabs, a searchable market list with live
   sparklines, a **candlestick chart** for the selected symbol (1m / 5m / 15m / 1h / 4h,
@@ -244,8 +246,7 @@ on push/PR. See `.github/workflows/build.yaml`.
 
 Out of scope for this MVP but natural next steps: persistence (DB), authentication and
 multi-user accounts, limit/stop orders, an order book and partial fills, a real
-market-data feed, options (calls/puts), futures auto-settlement and roll at expiry, and
-margin calls / liquidation when equity falls below maintenance margin.
+market-data feed, options (calls/puts), and futures auto-settlement and roll at expiry.
 
 ## Contributing
 

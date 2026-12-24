@@ -903,6 +903,9 @@ function updateTicket() {
   } else if (isFuture(s)) {
     const notional = qty * s.notional;
     const margin = qty * s.marginPerContract;
+    // Isolated margin: liquidated when margin + P&L falls to maintenance.
+    const mmr = s.maintenanceMarginRate;
+    const liq = side === "long" ? (s.price * (1 - s.marginRate)) / (1 - mmr) : (s.price * (1 + s.marginRate)) / (1 + mmr);
     const perMove = isPoints(s)
       ? row("ticket.perPoint", fmt.money(qty * s.multiplier), "bt-rule")
       : row("ticket.perMove", fmt.money(qty * s.multiplier), "bt-rule", { move: fmt.usd(1) });
@@ -912,6 +915,7 @@ function updateTicket() {
       row("ticket.fee", fmt.money(notional * FEES.futures.taker), "", {
         liquidity: t("fee.taker"), rate: feeRateText(FEES.futures.taker) }) +
       row("ticket.leverage", lev(s.leverage)) +
+      row("perp.liqPrice", quote(s, liq, { withSymbol: true })) +
       perMove;
 
     const pos = portfolio?.positions?.find((p) => p.symbol === s.symbol);
@@ -1003,6 +1007,7 @@ function renderHolding() {
       ${item("positions.colSide", esc(t("stat.holdFuture", { direction: sideLabel(held.direction), count: held.contracts })), " bt-holding__big")}
       ${item("holding.margin", fmt.money(held.margin), " bt-holding__big")}
       ${item("positions.colEntry", quote(s, held.entry))}
+      ${item("perp.colLiq", quote(s, held.liquidationPrice))}
       ${item("positions.colOpenPL", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL))}
     </dl>`;
   } else {
@@ -1124,13 +1129,13 @@ function renderOpenOrders() {
 }
 
 // Toast resting orders that filled (or were rejected) since the last poll,
-// and any perp position the engine liquidated.
+// and any position the engine liquidated.
 function noticeFills(open, history) {
   if (lastOrderId !== null) {
     for (const o of history) {
       if (o.id <= lastOrderId) continue;
       if (o.action === "liquidation") {
-        toast(t("toast.liquidated", { symbol: o.symbol, count: o.quantity, amount: fmt.money(-o.realizedPL) }), true);
+        toast(t("toast.liquidated", { symbol: o.symbol, count: o.contracts ?? o.quantity, amount: fmt.money(-o.realizedPL) }), true);
       } else if (o.action === "stopout") {
         toast(t("toast.stoppedOut", { symbol: o.symbol, count: fmt.int(o.quantity), amount: fmt.money(o.realizedPL, { signed: true }) }), true);
       }
@@ -1219,7 +1224,7 @@ function renderPortfolio() {
   setHTML(fut, !positions.length ? `<p class="bt-empty-card">${th("positions.futuresEmpty")}</p>`
     : tableHTML(
       [["positions.colContract"], ["positions.colSide"], ["ticket.contracts", 1], ["positions.colEntry", 1],
-       ["positions.colMark", 1], ["stat.notional", 1], ["holding.margin", 1], ["positions.colOpenPL", 1], [null]],
+       ["positions.colMark", 1], ["perp.colLiq", 1], ["stat.notional", 1], ["holding.margin", 1], ["positions.colOpenPL", 1], [null]],
       positions.map((p) => {
         const inst = stocks[p.symbol] || { kind: "future" };
         return `<tr data-key="${esc(p.symbol)}">${instrumentCell(p.symbol, p.leverage ? `${p.name} · ${lev(p.leverage)}` : p.name)}
@@ -1227,6 +1232,7 @@ function renderPortfolio() {
           <td class="mn-table__num">${fmt.int(p.contracts)}</td>
           <td class="mn-table__num">${quote(inst, p.entry)}</td>
           <td class="mn-table__num">${quote(inst, p.mark)}</td>
+          <td class="mn-table__num">${quote(inst, p.liquidationPrice)}</td>
           <td class="mn-table__num">${fmt.money(p.notional)}</td>
           <td class="mn-table__num">${fmt.money(p.margin)}</td>
           <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}</td>
@@ -1288,8 +1294,8 @@ function orderRow(o) {
       ? th("positions.margin", { amount: fmt.money(o.margin) })
       : `<span class="${plClass(o.realizedPL).trim()}">${th("orders.realized", { amount: fmt.money(o.realizedPL, { signed: true }) })}</span>`;
   } else if (o.kind === "future") {
-    label = sideLabel(o.action === "close" ? "close" : o.direction);
-    total = o.action === "close"
+    label = o.action === "liquidation" ? t("perp.liquidated") : sideLabel(o.action === "close" ? "close" : o.direction);
+    total = o.action !== "open"
       ? `<span class="${plClass(o.realizedPL).trim()}">${th("orders.realized", { amount: fmt.money(o.realizedPL, { signed: true }) })}</span>`
       : th("positions.margin", { amount: fmt.money(o.margin) });
   } else {
