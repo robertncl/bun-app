@@ -74,7 +74,8 @@
 
 /* ---------- Language + currency pickers ---------- */
 .bt-prefs { display: flex; gap: var(--mn-space-2); }
-.bt-select { max-width: 9.5rem; }
+/* Fixed, so filling in the options doesn't re-wrap the header. */
+.bt-select { width: 9.5rem; }
 
 /* ---------- Page ---------- */
 .bt-main {
@@ -470,6 +471,30 @@
   .bt-toast { transition: none; }
 }
 
+/* ---------- Space held until the first quotes arrive ---------- */
+/* The page paints before its data. Without these, every section below the
+   summary starts near the top and jumps down when the cards fill. Heights are
+   those of the filled sections; the rules stop applying once there is content. */
+.bt-summary:empty { min-height: 268px; }
+.bt-market-scroll:has(> table > tbody:empty) { height: 640px; }
+.bt-card-meta:empty::before { content: "\200b"; }
+.bt-asset-tabs:empty { min-height: 45px; }
+.bt-chart:empty { min-height: 590px; }
+.bt-depth__panel > div:not(:has(table)) { min-height: 666px; }
+.bt-ticket:empty { min-height: 747px; }
+.bt-holding:empty { min-height: 264px; }
+.bt-alerts:empty { min-height: 219px; }
+.bt-table-card__head + div:empty { min-height: 24px; }
+
+/* Desktop header: one line whatever the font. The fallback face is wider than
+   Archivo, so the bar used to wrap, then unwrap when the web font loaded. */
+@media (min-width: 1200px) {
+  .bt-topbar__inner, .bt-meta { flex-wrap: nowrap; }
+  .bt-nav, .bt-meta .mn-badge, .bt-prefs { flex: none; }
+  .bt-meta { min-width: 0; }
+  .bt-updated { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
 /* ---------- Phone ---------- */
 @media (max-width: 720px) {
   .bt-topbar,
@@ -481,7 +506,7 @@
   .bt-updated { display: none; }
   .bt-meta { width: 100%; margin-inline-start: 0; gap: var(--mn-space-2); }
   .bt-prefs { width: 100%; }
-  .bt-prefs .bt-select { flex: 1 1 0; max-width: none; min-width: 0; }
+  .bt-prefs .bt-select { flex: 1 1 0; width: auto; min-width: 0; }
   .bt-nav { order: 3; width: 100%; gap: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .bt-main { padding-block: var(--mn-space-5); gap: var(--mn-space-5); }
   .bt-main > section { scroll-margin-top: var(--mn-space-3); }
@@ -498,5 +523,7 @@
   .bt-chart__title, .bt-chart__price { font-size: 28px; line-height: 1.1; }
   .bt-chart__name { display: block; font-size: 16px; line-height: 1.4; letter-spacing: 0; }
   .bt-market-scroll { max-height: 60vh; }
+  .bt-summary:empty { min-height: 351px; }
+  .bt-chart:empty { min-height: 612px; }
   .bt-toast { inset-inline: var(--mn-space-3); max-width: none; bottom: var(--mn-space-3); }
 }
