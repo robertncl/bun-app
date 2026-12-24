@@ -147,7 +147,7 @@
   "positions.spotEmpty": "No spot holdings yet. Place your first trade above.",
   "positions.futuresTitle": "Futures positions",
   "positions.futuresEmpty": "No open futures positions.",
-  "positions.futuresNote": "Futures are cash-settled. Leverage is 1 ÷ margin rate; only the margin leaves your cash.",
+  "positions.futuresNote": "Futures are cash-settled. Leverage is 1 ÷ margin rate; only the margin leaves your cash. A position whose mark reaches its liquidation price is closed and loses its margin.",
   "positions.colContract": "Contract",
 
   "orders.title": "Order history",

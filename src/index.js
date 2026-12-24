@@ -180,7 +180,7 @@ const PERPS = {
 };
 const PERP_MAX_LEVERAGE = 50;
 const PERP_DEFAULT_LEVERAGE = 10;
-const PERP_MAINT_RATE = 0.005;      // maintenance margin, fraction of notional
+const MAINT_RATE = 0.005;           // maintenance margin of perps and dated futures, fraction of notional
 const FUNDING_MS = 60 * 60 * 1000;  // hourly, as on Hyperliquid and dYdX
 const FUNDING_CAP = 0.0005;         // ±0.05% per interval
 const MAX_PREMIUM = 0.002;          // perp trades within ±0.2% of its index
@@ -578,7 +578,7 @@ function tickMarket() {
     refreshChange(q);
     printTrades(q, Math.floor(rand(1, 4)));
     matchOrders(q);
-    if (q.kind === "perp" || q.kind === "fx") checkCloseout(q);
+    if (q.kind !== "spot") checkCloseout(q);
   }
   if (Date.now() >= nextFunding) settleFunding();
   if (Date.now() >= nextRollover) settleRollover();
@@ -716,6 +716,7 @@ function publicQuote(q, includeHistory = false) {
     out.multiplier = q.multiplier;
     out.marginRate = q.marginRate;
     out.leverage = q.leverage;
+    out.maintenanceMarginRate = MAINT_RATE;
     out.underlying = q.underlying;
     out.notional = round2(q.price * q.multiplier);
     out.marginPerContract = round2(q.price * q.multiplier * q.marginRate);
@@ -744,7 +745,7 @@ function publicQuote(q, includeHistory = false) {
     out.fundingRate = fundingRate(q);
     out.nextFundingTime = nextFunding;
     out.maxLeverage = PERP_MAX_LEVERAGE;
-    out.maintenanceMarginRate = PERP_MAINT_RATE;
+    out.maintenanceMarginRate = MAINT_RATE;
   }
   if (includeHistory) out.history = q.history.slice();
   return out;
@@ -828,6 +829,7 @@ function portfolioView() {
       multiplier: mult,
       leverage: q ? q.leverage : null,
       margin: round2(p.margin),
+      liquidationPrice: q ? roundPrice(q, liquidationPrice(p, contracts * mult)) : null,
       notional: round2(mark * mult * contracts),
       unrealizedPL: uPL,
       unrealizedPLPct: p.margin > 0 ? round2((uPL / p.margin) * 100) : 0,
@@ -1173,6 +1175,11 @@ export const testing = {
 // realized P&L without mutating state, so the caller can validate margin and
 // apply the change atomically. One function handles every case — open, add,
 // partial close, full close, and flipping from one side to the other.
+//
+// Margin is isolated: checkCloseout() liquidates a position on the tick that
+// takes its equity to the maintenance margin, like a perpetual. Without that
+// a loss could outgrow margin plus cash, and closing would then be refused
+// for insufficient margin, leaving the position stuck and the loss unbounded.
 // ---------------------------------------------------------------------------
 function planFuturesOrder(q, sign, contracts) {
   const { price: mark, multiplier: mult, marginRate: rate } = q;
@@ -1350,18 +1357,20 @@ const pnlUSD = (q, net, entry) => (q.price - entry) * net * (q.kind === "fx" ? u
 
 // Equity a position must keep before it's closed out.
 const maintenance = (q, p) =>
-  q.kind === "fx" ? FX_STOP_OUT * p.margin : PERP_MAINT_RATE * notionalUSD(q, Math.abs(p.net));
+  q.kind === "fx" ? FX_STOP_OUT * p.margin : MAINT_RATE * notionalUSD(q, Math.abs(p.net));
+
+// The price at which margin plus floating P&L is down to the maintenance
+// margin, for a position of `units` priced in USD (perps, dated futures).
+const liquidationPrice = (p, units) =>
+  p.net > 0
+    ? (p.entry * units - p.margin) / (units * (1 - MAINT_RATE))
+    : (p.entry * units + p.margin) / (units * (1 + MAINT_RATE));
 
 // The price at which a position is closed out. Exact for perps; for FX it
 // holds the quote→USD rate at today's value, so it's an estimate for pairs
 // whose quote currency isn't USD.
 function closeoutPrice(q, p) {
-  const size = Math.abs(p.net);
-  if (q.kind === "perp") {
-    return p.net > 0
-      ? (p.entry * size - p.margin) / (size * (1 - PERP_MAINT_RATE))
-      : (p.entry * size + p.margin) / (size * (1 + PERP_MAINT_RATE));
-  }
+  if (q.kind === "perp") return liquidationPrice(p, Math.abs(p.net));
   return p.entry - (p.margin - maintenance(q, p)) / (p.net * usdPerUnit(q.quote));
 }
 
@@ -1492,6 +1501,7 @@ const openForex = (req) => openMargin("fx", req);
 const closeForex = (req) => closeMargin("fx", req);
 
 function checkCloseout(q) {
+  if (q.kind === "future") { checkFutureLiquidation(q); return; }
   const p = portfolio.margin[q.symbol];
   if (!p) return;
   const pnl = pnlUSD(q, p.net, p.entry);
@@ -1509,6 +1519,27 @@ function checkCloseout(q) {
   // Perp liquidation: the position closes at the mark and its margin is lost.
   portfolio.realizedPL = round2(portfolio.realizedPL - p.margin);
   logMargin(q, { ...base, action: "liquidation", realizedPL: -round2(p.margin) });
+}
+
+// Dated futures: closed at the mark, and the position's margin is lost.
+function checkFutureLiquidation(q) {
+  const p = portfolio.positions[q.symbol];
+  if (!p) return;
+  const contracts = Math.abs(p.net);
+  const pnl = (q.price - p.entry) * q.multiplier * p.net;
+  if (p.margin + pnl > MAINT_RATE * q.price * q.multiplier * contracts) return;
+  delete portfolio.positions[q.symbol];
+  portfolio.realizedPL = round2(portfolio.realizedPL - p.margin);
+  logMargin(q, {
+    action: "liquidation",
+    direction: p.net > 0 ? "long" : "short",
+    contracts,
+    price: q.price,
+    margin: 0,
+    realizedPL: -p.margin,
+    fee: 0,
+    multiplier: q.multiplier,
+  });
 }
 
 // Moves a periodic payment (funding or swap) between free cash and a

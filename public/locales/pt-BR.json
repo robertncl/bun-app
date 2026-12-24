@@ -147,7 +147,7 @@
   "positions.spotEmpty": "Nenhum ativo à vista ainda. Faça sua primeira operação acima.",
   "positions.futuresTitle": "Posições em futuros",
   "positions.futuresEmpty": "Nenhuma posição aberta em futuros.",
-  "positions.futuresNote": "Futuros são liquidados em dinheiro. Alavancagem = 1 ÷ taxa de margem; só a margem sai do seu caixa.",
+  "positions.futuresNote": "Futuros são liquidados em dinheiro. Alavancagem = 1 ÷ taxa de margem; só a margem sai do seu caixa. Uma posição cujo preço de marcação atinge o preço de liquidação é encerrada e perde sua margem.",
   "positions.colContract": "Contrato",
 
   "orders.title": "Histórico de ordens",
