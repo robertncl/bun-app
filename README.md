@@ -68,12 +68,16 @@ trading **stocks, crypto, commodities and derivatives** against an in-memory por
   continuously. Each contract controls a `multiplier` of the underlying, so notional =
   price × multiplier and only a fraction is locked as margin. Positions can be opened,
   added to, partially closed, fully closed, or flipped from one side to the other.
-- **Trading dashboard** — asset-class tabs, a searchable market list with live
-  sparklines, a **candlestick chart** for the selected symbol (1m / 5m / 15m / 1h / 4h,
+- **Trading dashboard** — a searchable market list with an asset-class filter and
+  favorites, a **candlestick chart** for the selected symbol (1m / 5m / 15m / 1h / 4h,
   with volume; rising candles hollow, falling solid, so direction never relies on colour;
   three days of history, interval remembered per browser), and a ticket that adapts to the
   instrument: buy/sell with an estimated cost for spot, or long/short with margin and
-  notional for futures.
+  notional for futures. It says so before you submit when an order needs more cash or
+  units than you have.
+- **Three views, desktop and phone** — Trade, Portfolio and Orders each have their own
+  address (`#trade/AAPL`, `#portfolio`, `#orders`). Below 640px the app uses a bottom tab
+  bar, a screen per market with the ticket in a bottom sheet, and lists in place of tables.
 - **Paper portfolio** — a single account seeded with **$100,000**. Tracks cash, spot
   holdings (with average cost), open futures positions (entry, mark, margin, leverage,
   open P&L), margin used, and combined realized / unrealized P&L. Equity rolls up cash,
@@ -95,11 +99,12 @@ bun-app
 ├── src
 │   └── index.js          # Bun server: market simulation, portfolio, order engine, API
 ├── public
-│   ├── index.html        # Dashboard markup
+│   ├── index.html        # Markup for the three views
+│   ├── acme/             # ACME design system: tokens, components, fonts (copied, don't edit)
 │   ├── app.js            # Front-end controller (polling, rendering, trading)
 │   ├── i18n.js           # Locale loading, t() with plurals, Intl/currency formatting
 │   ├── locales/          # One JSON message catalog per language (en.json is the source)
-│   └── style.css         # Dark trading theme
+│   └── style.css         # App layout on top of the ACME design system
 ├── tests
 │   └── index.test.js     # API + trading-engine tests
 ├── package.json

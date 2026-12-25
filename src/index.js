@@ -8,6 +8,7 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
 };
 
 // ---------------------------------------------------------------------------
@@ -72,14 +73,14 @@ const PUBLIC_DIR = path.resolve(import.meta.dir, "..", "public");
 const MAX_BODY_BYTES = 64 * 1024;
 
 // Applied to every response. The UI sets inline style attributes from JS and
-// pulls fonts from Google, hence 'unsafe-inline' for styles and the two font
-// origins; scripts are restricted to same-origin files.
+// pulls Noto faces from Google for scripts the bundled fonts don't cover, hence
+// 'unsafe-inline' for styles and the two font origins; scripts are restricted to same-origin files.
 const SECURITY_HEADERS = {
   "Content-Security-Policy": [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src https://fonts.gstatic.com",
+    "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data:",
     "object-src 'none'",
     "base-uri 'none'",

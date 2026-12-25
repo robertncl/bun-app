@@ -1,18 +1,19 @@
-// BunTrade — front-end controller for the "Website Redesign" dashboard: app
-// bar, account summary, a markets · chart · ticket row, then open positions
-// and order history tables. Polls the simulated market every couple of
-// seconds and re-renders.
+// BunTrade — front-end controller. Three views switched by the URL hash:
+// trade (markets · chart · ticket), portfolio and orders. Polls the simulated
+// market every couple of seconds and re-renders.
 //
-// Color convention (Modernist design system, modernist.css): black on white,
-// and blue only for action and orientation — the place-order button, the
-// selected market row, the current tab and nav item, and the chart's latest
-// price (--mn-data-highlight). Chart lines and sparklines are ink
-// (--mn-data-line). Gains and losses are told apart by their +/− sign, never
-// by hue. Red is for errors only (e.g. a negative "cash after"), always with
-// words.
+// Styling is the ACME design system (public/acme/) plus style.css. Two of its
+// rules shape the markup here: gains and losses always carry a + or − sign and
+// colour only repeats it, and each view has one primary button.
+//
+// Below 640px (`compact`) Trade is a markets list plus a screen per market
+// (#trade/AAPL), the ticket card moves into a bottom sheet, and the portfolio
+// and order tables show as lists. Both forms are rendered; CSS picks one.
 //
 // The ticket is rendered once per symbol/side and then updated in place, so
-// typing a quantity never loses focus to the 2-second refresh.
+// typing a quantity never loses focus to the 2-second refresh. Everything else
+// goes through setHTML(), and clicks are delegated (see ACTIONS), so
+// re-rendering needs no listeners re-attached.
 //
 // All copy goes through t() and all numbers through fmt (see i18n.js), so the
 // language and display currency can change at any time: rerenderAll() then
@@ -20,10 +21,10 @@
 
 const POLL_MS = 2000;
 
-const ASSET_TABS = ["fav", "all", "equity", "crypto", "perp", "forex", "commodity", "future"];
+const ASSET_CLASSES = ["all", "fav", "equity", "crypto", "perp", "forex", "commodity", "future"];
 const LEVERAGES = [1, 2, 3, 5, 10, 20, 25, 30, 50];
 const INTERVALS = ["1m", "5m", "15m", "1h", "4h"];
-const CANDLE_COUNT = 90;
+const CANDLE_COUNT = 60;
 const PREF_INTERVAL = "bt.interval";
 
 let stocks = {};          // symbol -> quote (spot and futures combined)
@@ -87,6 +88,8 @@ let FEES = { spot: { maker: 0.0008, taker: 0.001 }, futures: { maker: 0.0002, ta
 const LIQ_LABEL = { maker: "fee.maker", taker: "fee.taker" };
 const feeRateText = (r) => fmt.pct(r * 100, { digits: 2, signed: false });
 const BOOK_LEVELS = 8;     // levels shown per side
+const TAPE_ROWS = 16;      // about as tall as the book beside it
+const HISTORY_ROWS = 25;
 
 // --- formatting helpers ---------------------------------------------------
 const plClass = (n) => (n < 0 ? " down" : n > 0 ? " up" : "");
@@ -117,17 +120,29 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const $ = (id) => document.getElementById(id);
 
 // Sets innerHTML only when the markup differs from what this function last put
-// there, and says whether it did (new nodes need their listeners attached).
-// The tables below are re-rendered on every poll but rarely change, and
-// replacing identical nodes costs a parse and layout and drops keyboard focus.
-// An element rendered this way must not have its innerHTML set elsewhere.
+// there, and says whether it did. Most of the page is re-rendered on every
+// poll but changes less often, and replacing identical nodes costs a parse and
+// layout. When nodes are replaced, keyboard focus moves to the new copy of the
+// element that had it. An element rendered this way must not have its
+// innerHTML set elsewhere.
 const lastHTML = new WeakMap();
 function setHTML(el, html) {
   if (lastHTML.get(el) === html) return false;
+  const a = document.activeElement;
+  let again = "";
+  if (a && a !== el && el.contains(a)) {
+    if (a.id) again = "#" + CSS.escape(a.id);
+    else if (a.dataset.act) again = `${a.localName}[data-act="${CSS.escape(a.dataset.act)}"][data-arg="${CSS.escape(a.dataset.arg)}"]`;
+    else if (a.hasAttribute("href")) again = `a[href="${CSS.escape(a.getAttribute("href"))}"]`;
+  }
   lastHTML.set(el, html);
   el.innerHTML = html;
+  if (again) el.querySelector(again)?.focus({ preventScroll: true });
   return true;
 }
+
+// Attributes for a control handled by ACTIONS.
+const act = (name, arg) => `data-act="${name}" data-arg="${esc(arg)}"`;
 
 // Unit quotes: index futures in points, everything else converted to the
 // display currency. `withSymbol` adds the currency symbol (headers, toasts).
@@ -169,74 +184,61 @@ function errorText(data, fallbackKey) {
 }
 
 // --- icons (inline, 24px grid, 2px round stroke, currentColor) -------------
-const ICON_INFO = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`;
-const ICON_BELL = `<svg class="bt-bell" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>`;
-const ICON_CHECK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+const icon = (size, body, cls = "") => `<svg${cls && ` class="${cls}"`} width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const ICON_BELL = icon(12, `<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>`, "bt-bell");
+const ICON_CHECK = icon(12, `<polyline points="20 6 9 17 4 12"/>`, "acme-status-icon");
+const ICON_STAR = icon(16, `<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3z"/>`);
 
-// --- charts (dependency-free SVG polylines, no fill) -----------------------
-function scale(values, w, h, padY) {
-  const min = Math.min(...values), max = Math.max(...values);
-  const range = max - min || 1;
-  return (v) => h - padY - ((v - min) / range) * (h - padY * 2);
-}
-
-function points(values, w, h, padY) {
-  if (!values || values.length < 2) return "";
-  const y = scale(values, w, h, padY);
-  return values.map((v, i) => ((i / (values.length - 1)) * w).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
-}
-
-const sparkSVG = (values) =>
-  `<svg class="bt-spark" width="64" height="24" viewBox="0 0 64 24" aria-hidden="true">
-    <polyline points="${points(values, 64, 24, 3)}" fill="none" stroke="var(--mn-data-line)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-  </svg>`;
-
-// Candlesticks in the Modernist palette: direction is told by fill, not hue —
-// a rising candle is hollow (paper body, ink outline), a falling one solid
-// ink, the long-standing monochrome convention. Volume sits underneath in
-// rule grey; the latest close is the chart's one blue mark.
-function candleSVG(s, list) {
-  if (list.length < 2) return "";
-  const W = 600, TOP = 10, PRICE_H = 180, VOL_TOP = 205, VOL_H = 45;
+// --- chart (dependency-free SVG) -------------------------------------------
+// Candle direction is told by fill, not hue: a rising candle is hollow, a
+// falling one solid. Volume sits underneath in the border colour, and the
+// latest price is the chart's one highlighted mark. The SVG stretches to the
+// column, so axis labels are HTML placed over it by percentage.
+function candleChart(s, list) {
+  const W = 600, H = 300, TOP = 10, PRICE_H = 210, VOL_H = 60;
   const hi = Math.max(...list.map((c) => c.h)), lo = Math.min(...list.map((c) => c.l));
   const range = hi - lo || 1;
   const y = (v) => TOP + ((hi - v) / range) * PRICE_H;
   const maxV = Math.max(...list.map((c) => c.v)) || 1;
-  const slot = W / list.length, body = Math.max(1, slot * 0.62);
+  const slot = W / list.length, body = slot * 0.62;
   const f = (n) => n.toFixed(1);
   const last = list[list.length - 1];
   const lastY = y(last.c);
 
-  const sticks = list.map((c, i) => {
-    const x = i * slot + slot / 2;
-    const up = c.c >= c.o;
-    const top = y(Math.max(c.o, c.c)), h = Math.max(1, Math.abs(y(c.o) - y(c.c)));
-    const vh = Math.max(1, (c.v / maxV) * VOL_H);
-    return `<line x1="${f(x)}" y1="${f(y(c.h))}" x2="${f(x)}" y2="${f(y(c.l))}" stroke="var(--mn-data-line)"/>` +
-      `<rect x="${f(x - body / 2)}" y="${f(top)}" width="${f(body)}" height="${f(h)}" fill="${up ? "var(--mn-paper)" : "var(--mn-data-line)"}" stroke="var(--mn-data-line)"/>` +
-      `<rect x="${f(x - body / 2)}" y="${f(VOL_TOP + VOL_H - vh)}" width="${f(body)}" height="${f(vh)}" fill="var(--mn-rule)"/>`;
-  }).join("");
+  let wicks = "", up = "", down = "", vol = "";
+  list.forEach((c, i) => {
+    const mid = i * slot + slot / 2, x = f(mid - body / 2), w = f(body);
+    const top = y(Math.max(c.o, c.c)), h = Math.max(1, y(Math.min(c.o, c.c)) - top);
+    const box = `M${x} ${f(top)}h${w}v${f(h)}h-${w}z`;
+    wicks += `M${f(mid)} ${f(y(c.h))}V${f(y(c.l))}`;
+    if (c.c >= c.o) up += box; else down += box;
+    vol += `M${x} ${H}v${f(-Math.max(1, (c.v / maxV) * VOL_H))}h${w}V${H}z`;
+  });
 
   // Price axis: high, middle and low, skipping any that would collide with
   // the latest-price label.
-  const grid = [hi, (hi + lo) / 2, lo].map((v) => {
-    const gy = y(v);
-    const label = Math.abs(gy - lastY) < 14 ? "" :
-      `<text x="${W + 8}" y="${f(gy + 4)}" font-size="11" fill="var(--mn-ink-3)" font-family="var(--mn-font-sans)">${esc(quote(s, v))}</text>`;
-    return `<line x1="0" y1="${f(gy)}" x2="${W}" y2="${f(gy)}" stroke="var(--mn-rule)"/>${label}`;
-  }).join("");
-
+  const pct = (gy) => ((gy / H) * 100).toFixed(2) + "%";
+  const ticks = [hi, (hi + lo) / 2, lo].filter((v) => Math.abs(y(v) - lastY) >= 24).map((v) => [quote(s, v), y(v)]);
+  const lastText = quote(s, last.c);
+  // Room for the longest label: rupiah prices run to 16 characters.
+  const chars = Math.max(...[lastText, ...ticks.map(([v]) => v)].map((v) => v.replace(/[\u2066-\u2069\u200e\u200f\u061c]/g, "").length));
   const label = t("chart.candleAria", {
     symbol: s.symbol, interval: t("chart.tf." + interval),
-    open: quote(s, last.o), high: quote(s, last.h), low: quote(s, last.l), close: quote(s, last.c),
+    open: quote(s, last.o), high: quote(s, last.h), low: quote(s, last.l), close: lastText,
   });
-  return `<svg viewBox="0 0 690 260" role="img" aria-label="${esc(label)}">
-    ${grid}
-    <line x1="0" y1="${VOL_TOP + VOL_H}" x2="690" y2="${VOL_TOP + VOL_H}" stroke="var(--mn-rule-strong)"/>
-    ${sticks}
-    <line x1="0" y1="${f(lastY)}" x2="${W}" y2="${f(lastY)}" stroke="var(--mn-data-highlight)" stroke-dasharray="3 3"/>
-    <text x="${W + 8}" y="${f(lastY + 4)}" font-size="12" font-weight="600" fill="var(--mn-data-highlight)" font-family="var(--mn-font-sans)">${esc(quote(s, last.c))}</text>
-  </svg>`;
+  return {
+    axis: `${Math.max(4, chars * 0.45 + 0.75).toFixed(2)}rem`,
+    html: `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">
+      <path d="${[hi, (hi + lo) / 2, lo].map((v) => `M0 ${f(y(v))}H${W}`).join("")}" fill="none" stroke="var(--acme-color-border)"/>
+      <path d="${vol}" fill="var(--acme-color-border)"/>
+      <path d="${wicks}" fill="none" stroke="var(--acme-color-data)"/>
+      <path d="${up}" fill="var(--acme-color-canvas)" stroke="var(--acme-color-data)"/>
+      <path d="${down}" fill="var(--acme-color-data)" stroke="var(--acme-color-data)"/>
+      <path d="M0 ${f(lastY)}H${W}" fill="none" stroke="var(--acme-color-data-highlight)" stroke-width="1.5" stroke-dasharray="4 4"/>
+    </svg>
+    ${ticks.map(([v, gy]) => `<span class="bt-plot__label num" style="top:${pct(gy)}">${esc(v)}</span>`).join("")}
+    <span class="bt-plot__label bt-plot__label--last num" style="top:${pct(lastY)}">${esc(lastText)}</span>`,
+  };
 }
 
 const candleKey = (symbol) => `${symbol}|${interval}`;
@@ -277,10 +279,98 @@ async function loadCandles() {
 let toastTimer;
 function toast(msg, isError = false) {
   const el = $("toast");
+  // An open dialog covers the page and makes it inert, so the toast has to be
+  // inside it to be seen or announced.
+  const host = document.querySelector("dialog[open]") || document.body;
+  if (el.parentNode !== host) host.append(el);
   el.textContent = msg;
   el.className = "bt-toast show" + (isError ? " error" : "");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.className = "bt-toast"), 2800);
+  toastTimer = setTimeout(() => (el.className = "bt-toast"), isError ? 5000 : 2800);
+}
+
+// --- confirm dialog -------------------------------------------------------
+// Resolves true only when the action's own button was pressed; Esc, the back
+// gesture and "Keep …" all mean no.
+function confirmAction({ title, body, yes, no }) {
+  const d = $("confirm");
+  if (d.open) return Promise.resolve(false);
+  $("confirm-h").textContent = title;
+  $("confirm-p").textContent = body;
+  $("confirm-yes").textContent = yes;
+  $("confirm-no").textContent = no;
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "yes"), { once: true }));
+}
+
+// --- views ------------------------------------------------------------
+const VIEWS = ["trade", "portfolio", "orders"];
+const compact = window.matchMedia("(max-width: 639.98px)");
+let route = { view: "trade", symbol: null };
+let listScroll = 0;        // where the compact markets list was left
+
+function parseRoute() {
+  const [view, sym] = location.hash.slice(1).split("/");
+  const symbol = view === "trade" && SYMBOL_RE.test(sym || "") ? sym : null;
+  return { view: VIEWS.includes(view) ? view : "trade", symbol };
+}
+
+const marketHref = (symbol) => "#trade/" + encodeURIComponent(symbol);
+
+// Picking a market is a step the back button should undo when it changes the
+// screen: always on compact, and from another view. Beside the chart it only
+// swaps the selection, so it replaces the entry instead.
+function openMarket(symbol) {
+  if (compact.matches || route.view !== "trade") { location.hash = marketHref(symbol); return; }
+  history.replaceState(null, "", marketHref(symbol));
+  applyRoute();
+  // Medium windows stack the list under the chart, which may be out of view.
+  if ($("chart-card").getBoundingClientRect().bottom < 0) $("chart-card").scrollIntoView();
+}
+
+function setTitle() {
+  document.title = route.view === "trade" ? t("meta.title") : `${t("nav." + route.view)} · BunTrade`;
+}
+
+function applyRoute() {
+  const screen = (r) => r.view + (compact.matches && r.symbol ? "/" + r.symbol : "");
+  const from = screen(route);
+  const fromScroll = window.scrollY;
+  route = parseRoute();
+  const to = screen(route);
+  closeTicket();
+  document.body.dataset.view = route.view;
+  document.body.toggleAttribute("data-detail", !!route.symbol);
+  for (const v of VIEWS) $("view-" + v).hidden = v !== route.view;
+  document.querySelectorAll("[data-nav]").forEach((a) =>
+    a.dataset.nav === route.view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  setTitle();
+  if (route.symbol && stocks[route.symbol]) selectStock(route.symbol);
+  if (from === to) return;
+  if (from === "trade") listScroll = fromScroll;
+  window.scrollTo(0, to === "trade" ? listScroll : 0);
+  fitSummaries();
+  // If what had focus is gone with the old screen, start from the new heading.
+  const a = document.activeElement;
+  if (!a || a === document.body || !a.getClientRects().length) {
+    const h = compact.matches && route.symbol ? $("chart-h") : document.querySelector(`#view-${route.view} h1`);
+    if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  }
+}
+
+// --- ticket sheet (compact) -------------------------------------------------
+// The one ticket card moves into the sheet and back, so there's a single set
+// of inputs and handlers whatever the window size.
+function openTicket() {
+  if (!compact.matches || $("ticket-sheet").open) return;
+  $("ticket-slot").append($("trade-card"));
+  $("ticket-sheet").showModal();
+}
+function closeTicket() {
+  if ($("ticket-sheet").open) $("ticket-sheet").close();
+  // Here as well as on "close", which only fires a task later.
+  if ($("trade-card").parentNode !== $("side-col")) $("side-col").prepend($("trade-card"));
 }
 
 // --- language + currency pickers -------------------------------------------
@@ -290,9 +380,12 @@ function renderPrefs() {
     `<option value="${l.code}" lang="${l.code}"${l.code === i18n.locale ? " selected" : ""}>${esc(l.name)}</option>`
   ).join("");
   const cur = $("currency-select");
-  cur.innerHTML = Object.keys(i18n.rates).map((code) =>
-    `<option value="${esc(code)}"${code === i18n.currency ? " selected" : ""}>${esc(code)} · ${esc(fmt.currencyName(code))}</option>`
-  ).join("");
+  // The compact app bar only has room for the code, so the closed picker (which
+  // shows the selected option) drops the name there.
+  cur.innerHTML = Object.keys(i18n.rates).map((code) => {
+    const on = code === i18n.currency;
+    return `<option value="${esc(code)}"${on ? " selected" : ""}>${esc(code)}${on && compact.matches ? "" : ` · ${esc(fmt.currencyName(code))}`}</option>`;
+  }).join("");
 }
 
 function renderFooter() {
@@ -305,8 +398,9 @@ function renderFooter() {
 
 function rerenderAll() {
   applyStaticText();
+  setTitle();
   renderPrefs();
-  renderTabs();
+  renderAssetClasses();
   renderFooter();
   ticketKey = "";
   renderHeader();
@@ -320,41 +414,46 @@ function rerenderAll() {
   renderAlerts();
 }
 
-// --- app bar + account summary ------------------------------------------
+// --- account summary ----------------------------------------------------
+let offline = false;
+function setUpdated(text) {
+  document.querySelectorAll(".bt-updated").forEach((el) => (el.textContent = text));
+}
+
 function renderHeader() {
-  $("updated-label").textContent = t("header.updated", { time: fmt.time(Date.now()) });
+  if (!offline) setUpdated(t("header.updated", { time: fmt.time(Date.now()) }));
   if (!portfolio) return;
 
-  const openPL = portfolio.unrealizedPL + portfolio.derivativesPL;
+  const p = portfolio;
+  const openPL = p.unrealizedPL + p.derivativesPL;
   const stat = (key, value, cls = "") =>
-    `<div class="bt-stat"><div class="bt-stat__label">${th(key)}</div><div class="bt-stat__value num${cls}">${value}</div></div>`;
+    `<div class="bt-stat"><dt>${th(key)}</dt><dd><span class="bt-stat__value num${cls}">${value}</span></dd></div>`;
+  const pl = (key, n) => stat(key, fmt.money(n, { signed: true }), plClass(n));
+  const equity = `<div class="bt-stat bt-stat--equity"><dt>${th("summary.equity")}</dt><dd>
+      <span class="bt-stat__value num">${fmt.money(p.equity)}</span>
+      <span class="bt-stat__sub num${plClass(p.totalPL)}">${th("summary.sinceStart", {
+        amount: fmt.money(p.totalPL, { signed: true }), pct: fmt.pct(p.totalPLPct) })}</span></dd></div>`;
+  const cash = stat("summary.cash", fmt.money(p.cash)) +
+    (p.reserved > 0 ? stat("summary.reserved", fmt.money(p.reserved)) : "");
+  const margin = stat("summary.margin", fmt.money(p.marginUsed)) + pl("summary.openPL", openPL);
 
-  $("trade").innerHTML = `
-    <div class="bt-stat">
-      <div class="bt-stat__label">${th("summary.equity")}</div>
-      <div class="bt-stat__value num">${fmt.money(portfolio.equity)}</div>
-      <div class="bt-stat__sub num${plClass(portfolio.totalPL)}">${th("summary.sinceStart", {
-        amount: fmt.money(portfolio.totalPL, { signed: true }), pct: fmt.pct(portfolio.totalPLPct) })}</div>
-    </div>
-    ${stat("summary.cash", fmt.money(portfolio.cash))}
-    ${portfolio.reserved > 0 ? stat("summary.reserved", fmt.money(portfolio.reserved)) : ""}
-    ${stat("summary.spot", fmt.money(portfolio.marketValue))}
-    ${stat("summary.margin", fmt.money(portfolio.marginUsed))}
-    ${stat("summary.openPL", fmt.money(openPL, { signed: true }), plClass(openPL))}
-    ${stat("summary.realizedPL", fmt.money(portfolio.realizedPL, { signed: true }), plClass(portfolio.realizedPL))}
-    ${portfolio.feesPaid > 0 ? stat("summary.fees", fmt.money(portfolio.feesPaid)) : ""}
-    ${portfolio.swapPL ? stat("summary.swap", fmt.money(portfolio.swapPL, { signed: true }), plClass(portfolio.swapPL)) : ""}
-    ${portfolio.fundingPL ? stat("summary.funding", fmt.money(portfolio.fundingPL, { signed: true }), plClass(portfolio.fundingPL)) : ""}`;
-  fitStatValues($("trade"));
+  const a = setHTML($("summary-trade"), equity + cash + margin);
+  const b = setHTML($("summary-portfolio"), equity + cash + stat("summary.spot", fmt.money(p.marketValue)) + margin +
+    pl("summary.realizedPL", p.realizedPL) +
+    (p.feesPaid > 0 ? stat("summary.fees", fmt.money(p.feesPaid)) : "") +
+    (p.swapPL ? pl("summary.swap", p.swapPL) : "") +
+    (p.fundingPL ? pl("summary.funding", p.fundingPL) : ""));
+  if (a || b) fitSummaries();
   renderFooter();
 }
 
 // Summary amounts don't wrap (a break between "+" and "₹2,38,235.76" reads
 // as two values). Most fit at the design size; the occasional long one —
 // IDR or KRW balances, a peso amount shown with its ISO code — steps down
-// until it fits its tile.
-function fitStatValues(root) {
-  root.querySelectorAll(".bt-stat__value").forEach((el) => {
+// until it fits its column. A hidden view measures 0 wide and is left alone;
+// applyRoute() fits it when it's shown.
+function fitSummaries() {
+  document.querySelectorAll(".bt-stat__value").forEach((el) => {
     el.style.fontSize = "";
     let size = parseFloat(getComputedStyle(el).fontSize);
     while (el.scrollWidth > el.clientWidth + 1 && size > 12) {
@@ -364,18 +463,10 @@ function fitStatValues(root) {
   });
 }
 
-// --- asset tabs + market list -------------------------------------------
-function renderTabs() {
-  const el = $("asset-tabs");
-  el.innerHTML = ASSET_TABS.map((id) =>
-    `<button class="mn-tab" role="tab" data-filter="${id}" aria-selected="${id === assetFilter}">${th("tabs." + id)}</button>`
-  ).join("");
-  el.querySelectorAll(".mn-tab").forEach((b) =>
-    b.addEventListener("click", () => {
-      assetFilter = b.dataset.filter;
-      renderTabs();
-      renderMarketList();
-    }));
+// --- market list ----------------------------------------------------------
+function renderAssetClasses() {
+  $("asset-class").innerHTML = ASSET_CLASSES.map((id) =>
+    `<option value="${id}"${id === assetFilter ? " selected" : ""}>${th("tabs." + id)}</option>`).join("");
 }
 
 function visibleStocks() {
@@ -387,26 +478,20 @@ function visibleStocks() {
 }
 
 function rowHTML(s) {
-  const tag = isFuture(s) ? `<span class="mn-badge bt-tag">${lev(s.leverage)}</span>`
-    : isPerp(s) ? `<span class="mn-badge bt-tag">${th("perp.tag")}</span>` : "";
   const sel = s.symbol === selected;
   const fav = favorites.has(s.symbol);
   const bell = alerts.some((a) => a.symbol === s.symbol)
-    ? `${ICON_BELL}<span class="sr-only">${th("alerts.set")}</span>` : "";
-  return `<tr data-symbol="${esc(s.symbol)}" aria-selected="${sel}">
-    <td class="bt-col-star"><button type="button" class="bt-star" data-star="${esc(s.symbol)}" aria-pressed="${fav}"
-      aria-label="${th(fav ? "markets.unstar" : "markets.star", { symbol: s.symbol })}">${fav ? "★" : "☆"}</button></td>
+    ? `${ICON_BELL}<span class="acme-visually-hidden">${th("alerts.set")}</span>` : "";
+  return `<tr ${act("market", s.symbol)} aria-selected="${sel}">
+    <td class="bt-col-star"><button type="button" class="bt-star" ${act("star", s.symbol)} aria-pressed="${fav}"
+      aria-label="${th(fav ? "markets.unstar" : "markets.star", { symbol: s.symbol })}">${ICON_STAR}</button></td>
     <td>
-      <button class="bt-row-btn" data-symbol="${esc(s.symbol)}"${sel ? ' aria-current="true"' : ""}>
-        <span class="bt-sym-line"><span class="mono">${esc(s.symbol)}</span>${tag}${bell}</span>
-        <span class="bt-row-name">${esc(s.name)}</span>
+      <button type="button" class="bt-row-btn" ${act("market", s.symbol)}${sel ? ' aria-current="true"' : ""}>
+        <span class="bt-sym-line"><span class="mono">${esc(s.symbol)}</span>${bell}</span>
+        <span class="bt-row-name"><bdi>${esc(s.name)}</bdi></span>
       </button>
     </td>
-    <td class="bt-col-spark">${sparkSVG(s.spark)}</td>
-    <td class="mn-table__num">
-      <div class="bt-price">${quote(s, s.price)}</div>
-      <div class="bt-chg${plClass(s.changePct)}">${fmt.pct(s.changePct)}</div>
-    </td>
+    <td class="acme-table__num">${quote(s, s.price)}<span class="bt-sub${plClass(s.changePct)}">${fmt.pct(s.changePct)}</span></td>
   </tr>`;
 }
 
@@ -417,20 +502,16 @@ function renderMarketList() {
     ? t("markets.count", { count: total })
     : t("markets.countFiltered", { shown: items.length, total });
   $("col-price").textContent = assetFilter === "forex" ? t("fx.colRate") : t("markets.colPrice", { currency: i18n.currency });
-  const list = $("market-list");
-  const empty = assetFilter === "fav" && !favorites.size && !searchTerm.trim()
-    ? th("markets.noFavorites") : th("markets.noMatch", { term: searchTerm.trim() });
-  list.innerHTML = items.map(rowHTML).join("") || `<tr><td colspan="4" class="bt-empty">${empty}</td></tr>`;
-  list.querySelectorAll("tr[data-symbol]").forEach((r) =>
-    r.addEventListener("click", () => selectStock(r.dataset.symbol)));
-  list.querySelectorAll("[data-star]").forEach((b) =>
-    b.addEventListener("click", (e) => {
-      e.stopPropagation(); // starring isn't selecting
-      const sym = b.dataset.star;
-      favorites.has(sym) ? favorites.delete(sym) : favorites.add(sym);
-      saveFavorites();
-      renderMarketList();
-    }));
+  const empty = !total ? th("chart.loading")
+    : assetFilter === "fav" && !favorites.size && !searchTerm.trim() ? th("markets.noFavorites")
+    : th("markets.noMatch", { term: searchTerm.trim() });
+  setHTML($("market-list"), items.map(rowHTML).join("") || `<tr><td></td><td colspan="2" class="bt-muted">${empty}</td></tr>`);
+}
+
+function toggleFavorite(symbol) {
+  favorites.has(symbol) ? favorites.delete(symbol) : favorites.add(symbol);
+  saveFavorites();
+  renderMarketList();
 }
 
 // --- price alerts ------------------------------------------------------
@@ -450,33 +531,33 @@ function renderAlerts() {
   card.hidden = false;
   const tick = 10 ** -(s.priceDecimals || 2);
   card.innerHTML = `
-    <h2 id="alerts-h" class="bt-card-title">${th("alerts.title")}</h2>
+    <h2 id="alerts-h" class="card-title">${th("alerts.title")}</h2>
     <form class="bt-alerts__form" novalidate>
-      <div class="mn-field">
-        <label class="mn-label" for="alert-px">${th("alerts.price", { symbol: s.symbol, currency: BASE_CURRENCY })}</label>
-        <input id="alert-px" class="mn-input" type="number" min="${tick}" step="${tick}" inputmode="decimal" value="${esc(alertPx)}" />
+      <div class="acme-field">
+        <label class="acme-label" for="alert-px">${th("alerts.price", { symbol: s.symbol, currency: BASE_CURRENCY })}</label>
+        <input id="alert-px" class="acme-input" type="number" min="${tick}" step="${tick}" inputmode="decimal" value="${esc(alertPx)}" />
       </div>
-      <button type="submit" class="mn-btn mn-btn--secondary">${th("alerts.add")}</button>
+      <button type="submit" class="acme-btn acme-btn--secondary">${th("alerts.add")}</button>
     </form>
     ${alerts.length ? `<ul class="bt-alerts__list">${alerts.map((a) => `<li>
         <span>${esc(alertText(a))}</span>
-        <button type="button" class="mn-btn mn-btn--ghost mn-btn--sm" data-remove-alert="${esc(a.id)}"
+        <button type="button" class="acme-btn acme-btn--ghost acme-btn--sm" ${act("remove-alert", a.id)}
           aria-label="${th("alerts.remove", { condition: alertText(a) })}">${th("open.cancel")}</button>
-      </li>`).join("")}</ul>` : `<p class="bt-empty-card">${th("alerts.empty")}</p>`}
-    <p class="bt-card-note">${th("alerts.note")}</p>`;
+      </li>`).join("")}</ul>` : `<p class="caption bt-muted">${th("alerts.empty")}</p>`}
+    <p class="caption bt-muted">${th("alerts.note")}</p>`;
 
   $("alert-px").addEventListener("input", (e) => (alertPx = e.target.value));
   card.querySelector("form").addEventListener("submit", (e) => {
     e.preventDefault();
     addAlert(s, Number(alertPx));
   });
-  card.querySelectorAll("[data-remove-alert]").forEach((b) =>
-    b.addEventListener("click", () => {
-      alerts = alerts.filter((a) => String(a.id) !== b.dataset.removeAlert);
-      saveAlerts();
-      renderAlerts();
-      renderMarketList();
-    }));
+}
+
+function removeAlert(id) {
+  alerts = alerts.filter((a) => String(a.id) !== id);
+  saveAlerts();
+  renderAlerts();
+  renderMarketList();
 }
 
 function addAlert(s, price) {
@@ -514,7 +595,7 @@ function checkAlerts() {
 function renderChart() {
   const s = stocks[selected];
   const card = $("chart-card");
-  if (!s) { card.innerHTML = `<h2 id="chart-h" class="bt-card-title">${th("chart.loading")}</h2>`; return; }
+  if (!s) { setHTML(card, `<h2 id="chart-h" class="card-title">${th("chart.loading")}</h2>`); return; }
 
   const pips = (v) => t("fx.pips", { count: Math.round((v / s.pipSize) * 10) / 10 });
   const stats = isFx(s)
@@ -533,51 +614,51 @@ function renderChart() {
   const list = candles.key === candleKey(s.symbol) ? candles.list : [];
   const span = list.length > 1 ? list[list.length - 1].t - list[0].t : 0;
   const withDate = span >= 20 * 60 * 60 * 1000;
-  card.innerHTML = `
+  const chart = list.length > 1 ? candleChart(s, list) : null;
+  setHTML(card, `
     <div class="bt-chart__head">
       <div class="bt-chart__sym">
-        <h2 id="chart-h" class="bt-chart__title"><span class="mono">${esc(s.symbol)}</span> <span class="bt-chart__name">${esc(s.name)}</span></h2>
-        <span class="mn-badge">${th("class." + s.assetClass)} · ${esc(sectorLabel(s))}</span>
+        <h2 id="chart-h" class="heading-3" tabindex="-1"><span class="mono">${esc(s.symbol)}</span> <bdi class="bt-chart__name">${esc(s.name)}</bdi></h2>
+        <span class="acme-badge">${th("class." + s.assetClass)} · ${esc(sectorLabel(s))}</span>
       </div>
-      <div class="bt-chart__quote">
-        <div class="bt-chart__price num">${quote(s, s.price, { withSymbol: true })}</div>
-        <div class="bt-chart__chg num${plClass(s.change)}">${th("chart.today", {
+      <div class="bt-chart__quote num">
+        <div class="bt-chart__price">${quote(s, s.price, { withSymbol: true })}</div>
+        <div class="bt-chart__chg${plClass(s.change)}">${th("chart.today", {
           change: quote(s, s.change, { signed: true }), pct: fmt.pct(s.changePct) })}</div>
       </div>
     </div>
-    <div class="mn-tabs bt-intervals" role="group" aria-label="${th("chart.interval")}">
-      ${INTERVALS.map((iv) => `<button type="button" class="mn-tab" data-interval="${iv}" aria-pressed="${iv === interval}">${th("chart.tf." + iv)}</button>`).join("")}
+    <div class="acme-tabs" role="group" aria-label="${th("chart.interval")}">
+      ${INTERVALS.map((iv) => `<button type="button" class="acme-tab" ${act("interval", iv)} aria-pressed="${iv === interval}">${th("chart.tf." + iv)}</button>`).join("")}
     </div>
-    <figure class="bt-figure" dir="ltr">
-      ${list.length > 1 ? candleSVG(s, list) : `<div class="bt-chart__empty">${th("chart.loading")}</div>`}
-      ${list.length > 1 ? `<figcaption><span>${esc(fmt.dateTime(list[0].t, withDate))}</span><span>${th("chart.candlesCaption", {
+    <figure class="bt-figure" dir="ltr"${chart ? ` style="--bt-axis:${chart.axis}"` : ""}>
+      <div class="bt-plot">${chart ? chart.html : `<div class="bt-plot__empty">${th("chart.loading")}</div>`}</div>
+      ${chart ? `<figcaption class="num"><span>${esc(fmt.dateTime(list[0].t, withDate))}</span><span class="bt-figure__note">${th("chart.candlesCaption", {
         count: list.length, interval: t("chart.tf." + interval) })}</span><span>${esc(fmt.dateTime(list[list.length - 1].t, withDate))}</span></figcaption>` : ""}
     </figure>
     <dl class="bt-stats">
       ${stats.map(([k, v]) => `<div><dt>${th(k)}</dt><dd>${v}</dd></div>`).join("")}
-    </dl>`;
-  card.querySelectorAll("[data-interval]").forEach((b) =>
-    b.addEventListener("click", () => {
-      if (b.dataset.interval === interval) return;
-      interval = b.dataset.interval;
-      writePref(PREF_INTERVAL, interval);
-      renderChart();
-      loadCandles();
-    }));
+    </dl>`);
+}
+
+function setChartInterval(iv) {
+  if (iv === interval || !INTERVALS.includes(iv)) return;
+  interval = iv;
+  writePref(PREF_INTERVAL, interval);
+  renderChart();
+  loadCandles();
 }
 
 // --- order book + recent trades ---------------------------------------
 // Asks above the spread, best ask nearest it; bids below, best bid nearest.
-// Sides are named in words, not colour (Modernist: hue never carries
-// meaning). Each row's grey bar is its cumulative size against the deepest
-// level shown.
+// Sides are named in words, not colour. Each row's grey bar is its cumulative
+// size against the deepest level shown.
 // What a price column is in: index points, the pair's quote currency, or
 // the display currency.
 const pxUnit = (s) => (isPoints(s) ? t("depth.points") : isFx(s) ? s.quote : i18n.currency);
 
 const depthURLs = (symbol) => [
   `/api/orderbook/${encodeURIComponent(symbol)}?depth=${BOOK_LEVELS}`,
-  `/api/trades/${encodeURIComponent(symbol)}?limit=20`,
+  `/api/trades/${encodeURIComponent(symbol)}?limit=${TAPE_ROWS}`,
 ];
 
 async function loadDepth() {
@@ -595,58 +676,66 @@ function renderDepth() {
   const s = stocks[selected];
   const bookEl = $("book-body"), tapeEl = $("tape-body");
   if (!s || depth.key !== s.symbol || !depth.book) {
-    bookEl.innerHTML = tapeEl.innerHTML = `<p class="bt-empty-card">${th("chart.loading")}</p>`;
+    const loading = `<p class="caption bt-muted bt-depth__note">${th("chart.loading")}</p>`;
+    setHTML(bookEl, loading);
+    setHTML(tapeEl, loading);
     return;
   }
   const { book, trades } = depth;
+  const spot = isSpot(s);
+  $("book-unit").textContent = t("depth.unit", { symbol: isFx(s) ? s.base : isPerp(s) ? s.underlying : s.symbol });
+  $("book-pick").hidden = !spot;
   const maxTotal = Math.max(book.asks.at(-1).total, book.bids.at(-1).total) || 1;
   // On spot books a price is a button: it pre-fills a limit order there.
-  const px = (l) => !isSpot(s) ? quote(s, l.price)
-    : `<button type="button" class="bt-book__px" data-price="${l.price}">${quote(s, l.price)}</button>`;
-  const level = (l, kind) => `<tr class="bt-book__${kind}" style="--depth:${((l.total / maxTotal) * 100).toFixed(1)}%">
-      <td class="mn-table__num">${px(l)}</td>
-      <td class="mn-table__num">${qtyCol(s, l.size)}</td>
-      <td class="mn-table__num">${qtyCol(s, l.total)}</td>
-    </tr>`;
-  const label = (key) => `<tr class="bt-book__label"><th scope="rowgroup" colspan="3">${th(key)}</th></tr>`;
-  const spreadPct = fmt.pct((book.spread / s.price) * 100, { digits: 3, signed: false });
-  bookEl.innerHTML = `<table class="mn-table bt-book">
+  const px = (l) => !spot ? quote(s, l.price)
+    : `<button type="button" class="bt-book__px" ${act("limit", l.price)} aria-label="${th("depth.useLimit", { price: quote(s, l.price) })}">${quote(s, l.price)}</button>`;
+  // Prices in the millions (rupiah, won) need the smaller size to fit.
+  const long = quote(s, s.price).length > 10 ? " bt-tight--long" : "";
+  const half = (caption, head, levels) => `<table class="acme-table bt-tight bt-book${long}">
+    <caption class="acme-visually-hidden">${th(caption)}</caption>
     <thead><tr>
-      <th scope="col" class="mn-table__num">${th("markets.colPrice", { currency: pxUnit(s) })}</th>
-      <th scope="col" class="mn-table__num">${th("depth.colSize", { symbol: isFx(s) ? s.base : s.symbol })}</th>
-      <th scope="col" class="mn-table__num">${th("depth.colTotal", { symbol: isFx(s) ? s.base : s.symbol })}</th>
+      <th scope="col" style="width:40%">${th(head)} (${esc(pxUnit(s))})</th>
+      <th scope="col" class="acme-table__num">${th("orders.colQty")}</th>
+      <th scope="col" class="acme-table__num">${th("orders.colTotal")}</th>
     </tr></thead>
-    <tbody>${label("depth.asks")}${book.asks.slice().reverse().map((l) => level(l, "ask")).join("")}</tbody>
-    <tbody><tr class="bt-book__spread"><td colspan="3">
-      <span class="bt-book__last num">${quote(s, s.price, { withSymbol: true })}</span>
-      <span class="bt-book__gap">${th("depth.spread", { amount: quote(s, book.spread), pct: spreadPct })}</span>
-    </td></tr></tbody>
-    <tbody>${label("depth.bids")}${book.bids.map((l) => level(l, "bid")).join("")}</tbody>
-  </table>
-  <p class="bt-card-note">${th("depth.note")}</p>`;
-  bookEl.querySelectorAll("[data-price]").forEach((b) =>
-    b.addEventListener("click", () => {
-      orderType = "limit";
-      triggerPx = Number(b.dataset.price);
-      triggerFor = [s.symbol, side, "limit"].join("|");
-      renderTicket();
-      $("trigger")?.focus();
-    }));
+    <tbody>${levels.map((l) => `<tr style="--depth:${((l.total / maxTotal) * 100).toFixed(1)}%">
+      <td class="num">${px(l)}</td>
+      <td class="acme-table__num">${qtyCol(s, l.size)}</td>
+      <td class="acme-table__num">${qtyCol(s, l.total)}</td>
+    </tr>`).join("")}</tbody>
+  </table>`;
+  setHTML(bookEl, `${half("depth.asks", "depth.colAsk", book.asks.slice().reverse())}
+    <div class="bt-book__spread"><strong>${quote(s, s.price, { withSymbol: true })}</strong>
+      <span class="caption bt-muted">${th("depth.spread", {
+        amount: quote(s, book.spread), pct: fmt.pct((book.spread / s.price) * 100, { digits: 3, signed: false }) })}</span></div>
+    ${half("depth.bids", "depth.colBid", book.bids)}`);
 
-  tapeEl.innerHTML = !trades.length ? `<p class="bt-empty-card">${th("depth.noTrades")}</p>` : `<table class="mn-table bt-tape">
+  setHTML(tapeEl, !trades.length ? `<p class="caption bt-muted bt-depth__note">${th("depth.noTrades")}</p>` : `<table class="acme-table bt-tight bt-tape${long}">
+    <caption class="acme-visually-hidden">${th("depth.trades")}</caption>
     <thead><tr>
       <th scope="col">${th("orders.colTime")}</th>
       <th scope="col">${th("positions.colSide")}</th>
-      <th scope="col" class="mn-table__num">${th("markets.colPrice", { currency: pxUnit(s) })}</th>
-      <th scope="col" class="mn-table__num">${th("depth.colSize", { symbol: isFx(s) ? s.base : s.symbol })}</th>
+      <th scope="col" class="acme-table__num">${th("ticket.price")}</th>
+      <th scope="col" class="acme-table__num">${th("orders.colQty")}</th>
     </tr></thead>
     <tbody>${trades.map((tr) => `<tr${tr.own ? ' class="bt-tape__own"' : ""}>
-      <td class="bt-time">${fmt.time(tr.time)}</td>
-      <td>${esc(sideLabel(tr.side))}${tr.own ? ` <span class="mn-badge bt-tag">${th("depth.you")}</span>` : ""}</td>
-      <td class="mn-table__num">${quote(s, tr.price)}</td>
-      <td class="mn-table__num">${qtyCol(s, tr.size)}</td>
+      <td class="bt-muted">${fmt.clock(tr.time)}</td>
+      <td>${esc(sideLabel(tr.side))}${tr.own ? ` <span class="bt-muted">${th("depth.you")}</span>` : ""}</td>
+      <td class="acme-table__num">${quote(s, tr.price)}</td>
+      <td class="acme-table__num">${qtyCol(s, tr.size)}</td>
     </tr>`).join("")}</tbody>
-  </table>`;
+  </table>`);
+}
+
+function limitAt(price) {
+  const s = stocks[selected];
+  if (!isSpot(s) || !(price > 0)) return;
+  orderType = "limit";
+  triggerPx = price;
+  triggerFor = [s.symbol, side, "limit"].join("|");
+  renderTicket();
+  openTicket();
+  $("trigger")?.focus();
 }
 
 // --- ticket ----------------------------------------------------------
@@ -657,6 +746,8 @@ function ticketSides(s) {
 // The open perp/forex position in `s`, if any.
 const positionOf = (s) =>
   (isPerp(s) ? portfolio?.perpPositions : isFx(s) ? portfolio?.fxPositions : null)?.find((p) => p.symbol === s.symbol);
+// Any open margin position in `s`, futures included; undefined for spot.
+const marginPosition = (s) => isFuture(s) ? portfolio?.positions?.find((p) => p.symbol === s.symbol) : positionOf(s);
 // An open position's leverage, else the one picked, else the default.
 const chosenLev = (s) => positionOf(s)?.leverage || levPick[s.kind] || s.defaultLeverage;
 
@@ -666,7 +757,7 @@ function maxQty(s) {
   // notional; forex margin per unit is its USD value ÷ leverage, no fee.
   if (isPerp(s)) return floorToStep(s, portfolio.cash / (s.price * (1 / chosenLev(s) + FEES.futures.taker)));
   if (isFx(s)) return Math.floor(portfolio.cash / (s.baseUSD / chosenLev(s)) / s.step) * s.step;
-  if (isFuture(s)) return Math.floor(portfolio.cash / s.marginPerContract);
+  if (isFuture(s)) return Math.floor(portfolio.cash / (s.marginPerContract + s.notional * FEES.futures.taker));
   // Units already promised to resting sell orders aren't sellable again.
   if (side === "sell") return portfolio.holdings?.find((h) => h.symbol === s.symbol)?.available || 0;
   return floorToStep(s, portfolio.cash / ((s.ask || s.price) * (1 + FEES.spot.taker)));
@@ -693,7 +784,7 @@ function defaultTrigger(s) {
 function buildTicket() {
   const s = stocks[selected];
   const card = $("trade-card");
-  if (!s) { card.innerHTML = `<h2 id="ticket-h" class="bt-card-title">${th("ticket.title")}</h2>`; ticketKey = ""; return; }
+  if (!s) { card.innerHTML = `<h2 id="ticket-h" class="card-title">${th("ticket.title")}</h2>`; ticketKey = ""; return; }
 
   const [a, b] = ticketSides(s);
   const fut = isFuture(s);
@@ -718,63 +809,62 @@ function buildTicket() {
   if (type !== "market" && triggerFor !== key) { triggerPx = defaultTrigger(s); triggerFor = key; }
   const tick = 10 ** -(s.priceDecimals || 2);
 
+  const button = (attrs, text) => `<button type="button" class="acme-btn acme-btn--secondary acme-btn--sm" ${attrs}>${text}</button>`;
+  const field = (id, label, control, help = "") => `<div class="acme-field">
+      <label class="acme-label" for="${id}">${label}</label>${control}
+      ${help && `<p class="acme-help" id="${id}-help">${help}</p>`}
+    </div>`;
+
   card.innerHTML = `
-    <div class="bt-ticket__body">
     <div>
-      <h2 id="ticket-h" class="bt-card-title">${th(deriv ? "ticket.titleFuture" : "ticket.title")}</h2>
-      <p class="bt-ticket__sub">${fx ? th("fx.sub", { max: lev(s.maxLeverage), level: fmt.pct(s.stopOutLevel * 100, { digits: 0, signed: false }) })
+      <h2 id="ticket-h" class="card-title">${th(deriv ? "ticket.titleFuture" : "ticket.title")} · <span class="mono">${esc(s.symbol)}</span></h2>
+      <p class="caption bt-muted">${fx ? th("fx.sub", { max: lev(s.maxLeverage), level: fmt.pct(s.stopOutLevel * 100, { digits: 0, signed: false }) })
         : perp ? th("perp.sub", { max: lev(s.maxLeverage) })
         : fut ? th("ticket.subFuture", { rate: fmt.pct(s.marginRate * 100, { digits: 0, signed: false }) })
         : th("ticket.subSpot")}</p>
     </div>
-    <div class="mn-tabs bt-side" role="group" aria-label="${th(deriv ? "ticket.direction" : "ticket.side")}">
-      <button type="button" class="mn-tab" data-side="${a}" aria-pressed="${side === a}">${esc(sideLabel(a))}</button>
-      <button type="button" class="mn-tab" data-side="${b}" aria-pressed="${side === b}">${esc(sideLabel(b))}</button>
+    <div class="acme-tabs bt-side" role="group" aria-label="${th(deriv ? "ticket.direction" : "ticket.side")}">
+      <button type="button" class="acme-tab" data-side="${a}" aria-pressed="${side === a}">${esc(sideLabel(a))}</button>
+      <button type="button" class="acme-tab" data-side="${b}" aria-pressed="${side === b}">${esc(sideLabel(b))}</button>
     </div>
-    ${!isLevered(s) ? "" : `<div class="mn-field">
-      <label class="mn-label" for="lev">${th("perp.leverage")}</label>
-      <select id="lev" class="mn-input"${posLev ? " disabled" : ""}>
+    ${!isLevered(s) ? "" : field("lev", th("perp.leverage"), `<select id="lev" class="acme-input"${posLev ? ' disabled aria-describedby="lev-help"' : ""}>
         ${LEVERAGES.filter((n) => n <= s.maxLeverage).map((n) => `<option value="${n}"${n === chosenLev(s) ? " selected" : ""}>${lev(n)}</option>`).join("")}
-      </select>
-      ${posLev ? `<span class="mn-help">${th("perp.levLocked", { lev: lev(posLev) })}</span>` : ""}
-    </div>`}
-    ${deriv ? "" : `<div class="mn-tabs bt-intervals bt-otype" role="group" aria-label="${th("ticket.orderType")}">
-      ${ORDER_TYPES.map((ty) => `<button type="button" class="mn-tab" data-otype="${ty}" aria-pressed="${ty === type}">${th(TYPE_LABEL[ty])}</button>`).join("")}
-    </div>`}
-    ${type === "market" ? "" : `<div class="mn-field">
-      <label class="mn-label" for="trigger">${th(type === "limit" ? "ticket.limitPrice" : "ticket.stopPrice", { currency: BASE_CURRENCY })}</label>
-      <input id="trigger" class="mn-input" type="number" min="${tick}" step="${tick}" value="${triggerPx}" inputmode="decimal" />
-      <span class="mn-help">${th(type === "limit" ? "ticket.limitHelp" : side === "buy" ? "ticket.stopHelpBuy" : "ticket.stopHelpSell")}</span>
-    </div>`}
-    <div class="mn-field">
-      <label class="mn-label" for="qty">${th(fx ? "fx.units" : fut ? "ticket.contracts" : "ticket.quantity", { base: s.base })}</label>
-      <input id="qty" class="mn-input" type="number" min="${s.step}" step="${s.step}" value="${qty}" inputmode="${frac ? "decimal" : "numeric"}" />
-      <span class="mn-help">${esc(sizeHelp)}</span>
-    </div>
+      </select>`, posLev ? th("perp.levLocked", { lev: lev(posLev) }) : "")}
+    ${deriv ? "" : field("otype", th("ticket.orderType"), `<select id="otype" class="acme-input">
+        ${ORDER_TYPES.map((ty) => `<option value="${ty}"${ty === type ? " selected" : ""}>${th(TYPE_LABEL[ty])}</option>`).join("")}
+      </select>`)}
+    ${type === "market" ? "" : field("trigger", th(type === "limit" ? "ticket.limitPrice" : "ticket.stopPrice", { currency: BASE_CURRENCY }),
+      `<input id="trigger" class="acme-input" type="number" min="${tick}" step="${tick}" value="${triggerPx}" inputmode="decimal" aria-describedby="trigger-help" />`,
+      th(type === "limit" ? "ticket.limitHelp" : side === "buy" ? "ticket.stopHelpBuy" : "ticket.stopHelpSell"))}
+    ${field("qty", th(fx ? "fx.units" : fut ? "ticket.contracts" : "ticket.quantity", { base: s.base }),
+      `<input id="qty" class="acme-input" type="number" min="${s.step}" step="${s.step}" value="${qty}" inputmode="${frac ? "decimal" : "numeric"}" aria-describedby="qty-help" />`,
+      esc(sizeHelp))}
     <div class="bt-quick">
       ${pctSizing
         // Coins: size the order as a share of buying power (or of the holding
         // when selling), like the 25/50/75/Max row on crypto exchanges.
-        ? [25, 50, 75].map((p) => `<button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-pct="${p}" aria-label="${
-            th(side === "sell" ? "ticket.pctSell" : "ticket.pctBuy", { pct: fmt.pct(p, { digits: 0, signed: false }), symbol: s.symbol })
-          }">${fmt.pct(p, { digits: 0, signed: false })}</button>`).join("")
-        : quick.map((n) => `<button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-qty="${n}">${
-            fx ? th("fx.lot", { count: n / s.lotSize }) : fmt.int(n)}</button>`).join("")}
-      <button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-qty="max">${th("ticket.max")}</button>
+        ? [25, 50, 75].map((p) => button(`data-pct="${p}" aria-label="${
+            th(side === "sell" ? "ticket.pctSell" : "ticket.pctBuy", { pct: fmt.pct(p, { digits: 0, signed: false }), symbol: s.symbol })}"`,
+            fmt.pct(p, { digits: 0, signed: false }))).join("")
+        : quick.map((n) => button(`data-qty="${n}"`, fx ? th("fx.lot", { count: n / s.lotSize }) : fmt.int(n))).join("")}
+      ${button('data-qty="max"', th("ticket.max"))}
     </div>
-    <dl class="bt-estimate" id="ticket-est"></dl>
-    <div class="bt-held" id="ticket-held" hidden></div>
-    </div>
+    <dl class="bt-rows bt-estimate" id="ticket-est"></dl>
+    <p class="caption bt-muted" id="ticket-held" hidden></p>
     <div class="bt-ticket__foot">
-      <button type="button" id="place-order" class="mn-btn mn-btn--primary mn-btn--lg bt-place"></button>
-      <p class="bt-fineprint">${th("ticket.fineprint")}${settles}</p>
+      <button type="button" id="place-order" class="acme-btn acme-btn--primary acme-btn--lg acme-btn--block bt-place"></button>
+      <p class="caption bt-muted">${th("ticket.fineprint")}${settles}</p>
     </div>`;
+  ticketHelp = sizeHelp;
 
   card.querySelectorAll("[data-side]").forEach((btn) =>
-    btn.addEventListener("click", () => { side = btn.dataset.side; renderTicket(); }));
-  $("lev")?.addEventListener("change", (e) => { levPick[s.kind] = Number(e.target.value); renderTicket(); });
-  card.querySelectorAll("[data-otype]").forEach((btn) =>
-    btn.addEventListener("click", () => { orderType = btn.dataset.otype; renderTicket(); }));
+    btn.addEventListener("click", () => {
+      side = btn.dataset.side;
+      renderTicket();
+      card.querySelector(`[data-side="${side}"]`).focus();
+    }));
+  $("lev")?.addEventListener("change", (e) => { levPick[s.kind] = Number(e.target.value); renderTicket(); $("lev").focus(); });
+  $("otype")?.addEventListener("change", (e) => { orderType = e.target.value; renderTicket(); $("otype").focus(); });
   $("trigger")?.addEventListener("input", (e) => {
     triggerPx = Math.max(0, parseFloat(e.target.value) || 0);
     updateTicket();
@@ -796,13 +886,18 @@ function buildTicket() {
   ticketKey = ticketId();
 }
 
+let ticketHelp = "";       // the quantity field's help when nothing is wrong
+let placing = false;       // an order is on its way to the server
+
 function updateTicket() {
   const s = stocks[selected];
   if (!s) return;
-  const row = (key, v, cls = "", params) => `<div class="${cls}"><dt>${th(key, params)}</dt><dd>${v}</dd></div>`;
-  const est = $("ticket-est");
-  const heldEl = $("ticket-held");
-  const btn = $("place-order");
+  let est = "", held = "", label;
+  let need = 0;            // cash the order takes
+  let unitsShort = null;   // units free to sell, when that's too few
+  const row = (key, v, params) => (est += `<div><dt>${th(key, params)}</dt><dd>${v}</dd></div>`);
+  const feeRow = (amt, liquidity, rate) =>
+    row("ticket.fee", fmt.money(amt), { liquidity: t(LIQ_LABEL[liquidity]), rate: feeRateText(rate) });
   const cash = portfolio ? portfolio.cash : 0;
 
   if (isFx(s)) {
@@ -815,70 +910,44 @@ function updateTicket() {
     const dir = side === "long" ? 1 : -1;
     const stop = qty > 0 ? px - (dir * margin * (1 - s.stopOutLevel)) / (qty * s.quoteUSD) : px;
     const swapNight = (notional * (side === "long" ? s.swapLong : s.swapShort)) / 365;
-    est.innerHTML =
-      row(side === "long" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, px)) +
-      row("fx.lots", fmt.qty(qty / s.lotSize, 5)) +
-      row("ticket.notional", fmt.money(notional)) +
-      `<div><dt>${th("holding.margin")}</dt><dd class="bt-strong">${fmt.money(margin)}</dd></div>` +
-      row("fx.pipValue", fmt.money(qty * s.pipSize * s.quoteUSD)) +
-      row("fx.stopOut", quote(s, stop)) +
-      row("fx.swapNight", fmt.money(swapNight, { signed: true })) +
-      row("fx.commission", th("fx.noCommission"), "bt-rule");
-
-    const pos = positionOf(s);
-    if (pos) {
-      heldEl.innerHTML = `${ICON_INFO}<span>${th("ticket.heldFuture", {
-        direction: sideLabel(pos.direction), count: fmt.int(pos.quantity), symbol: s.symbol })} ${th(pos.direction === side ? "ticket.heldAdds" : "ticket.heldReduces")}</span>`;
-      heldEl.hidden = false;
-    } else heldEl.hidden = true;
-    btn.textContent = t(side === "long" ? "perp.btnLong" : "perp.btnShort", { count: fmt.int(qty), symbol: s.symbol, lev: lev(levN) });
+    row(side === "long" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, px));
+    row("fx.lots", fmt.qty(qty / s.lotSize, 5));
+    row("ticket.notional", fmt.money(notional));
+    row("holding.margin", fmt.money(margin));
+    row("fx.pipValue", fmt.money(qty * s.pipSize * s.quoteUSD));
+    row("fx.stopOut", quote(s, stop));
+    row("fx.swapNight", fmt.money(swapNight, { signed: true }));
+    row("fx.commission", th("fx.noCommission"));
+    need = margin;
+    label = t(side === "long" ? "perp.btnLong" : "perp.btnShort", { count: fmt.int(qty), symbol: s.symbol, lev: lev(levN) });
   } else if (isPerp(s)) {
     const levN = chosenLev(s);
     const notional = qty * s.price;
     const margin = notional / levN;
+    const feeAmt = notional * FEES.futures.taker;
     const mmr = s.maintenanceMarginRate;
     // Isolated margin: liquidated when margin + P&L falls to maintenance.
     const liq = side === "long" ? (s.price * (1 - 1 / levN)) / (1 - mmr) : (s.price * (1 + 1 / levN)) / (1 + mmr);
-    est.innerHTML =
-      row("perp.mark", quote(s, s.price, { withSymbol: true })) +
-      row("ticket.notional", fmt.money(notional)) +
-      `<div><dt>${th("perp.initialMargin")}</dt><dd class="bt-strong">${fmt.money(margin)}</dd></div>` +
-      row("ticket.fee", fmt.money(notional * FEES.futures.taker), "", {
-        liquidity: t("fee.taker"), rate: feeRateText(FEES.futures.taker) }) +
-      row("perp.liqPrice", quote(s, liq, { withSymbol: true })) +
-      row("perp.fundingRate", fmt.pct(s.fundingRate * 100, { digits: 4 }), "bt-rule");
-
-    const pos = portfolio?.perpPositions?.find((p) => p.symbol === s.symbol);
-    if (pos) {
-      const same = pos.direction === side;
-      heldEl.innerHTML = `${ICON_INFO}<span>${th("ticket.heldFuture", {
-        direction: sideLabel(pos.direction), count: qtyText(s, pos.quantity), symbol: s.symbol })} ${th(same ? "ticket.heldAdds" : "ticket.heldReduces")}</span>`;
-      heldEl.hidden = false;
-    } else heldEl.hidden = true;
-    btn.textContent = t(side === "long" ? "perp.btnLong" : "perp.btnShort", { count: qty, symbol: s.symbol, lev: lev(levN) });
+    row("perp.mark", quote(s, s.price, { withSymbol: true }));
+    row("ticket.notional", fmt.money(notional));
+    row("perp.initialMargin", fmt.money(margin));
+    feeRow(feeAmt, "taker", FEES.futures.taker);
+    row("perp.liqPrice", quote(s, liq, { withSymbol: true }));
+    row("perp.fundingRate", fmt.pct(s.fundingRate * 100, { digits: 4 }));
+    need = margin + feeAmt;
+    label = t(side === "long" ? "perp.btnLong" : "perp.btnShort", { count: qty, symbol: s.symbol, lev: lev(levN) });
   } else if (isFuture(s)) {
     const notional = qty * s.notional;
     const margin = qty * s.marginPerContract;
-    const perMove = isPoints(s)
-      ? row("ticket.perPoint", fmt.money(qty * s.multiplier), "bt-rule")
-      : row("ticket.perMove", fmt.money(qty * s.multiplier), "bt-rule", { move: fmt.usd(1) });
-    est.innerHTML =
-      row("ticket.notional", fmt.money(notional)) +
-      `<div><dt>${th("ticket.marginLocked")}</dt><dd class="bt-strong">${fmt.money(margin)}</dd></div>` +
-      row("ticket.fee", fmt.money(notional * FEES.futures.taker), "", {
-        liquidity: t("fee.taker"), rate: feeRateText(FEES.futures.taker) }) +
-      row("ticket.leverage", lev(s.leverage)) +
-      perMove;
-
-    const pos = portfolio?.positions?.find((p) => p.symbol === s.symbol);
-    if (pos) {
-      const same = pos.direction === side;
-      heldEl.innerHTML = `${ICON_INFO}<span>${th("ticket.heldFuture", {
-        direction: sideLabel(pos.direction), count: pos.contracts, symbol: s.symbol })} ${th(same ? "ticket.heldAdds" : "ticket.heldReduces")}</span>`;
-      heldEl.hidden = false;
-    } else heldEl.hidden = true;
-
-    btn.textContent = t(side === "long" ? "ticket.btnLong" : "ticket.btnShort", { count: qty, symbol: s.symbol });
+    const feeAmt = notional * FEES.futures.taker;
+    row("ticket.notional", fmt.money(notional));
+    row("ticket.marginLocked", fmt.money(margin));
+    feeRow(feeAmt, "taker", FEES.futures.taker);
+    row("ticket.leverage", lev(s.leverage));
+    if (isPoints(s)) row("ticket.perPoint", fmt.money(qty * s.multiplier));
+    else row("ticket.perMove", fmt.money(qty * s.multiplier), { move: fmt.usd(1) });
+    need = margin + feeAmt;
+    label = t(side === "long" ? "ticket.btnLong" : "ticket.btnShort", { count: qty, symbol: s.symbol });
   } else {
     const type = effType(s);
     // Market orders cross the spread: a buy pays the ask, a sell gets the bid.
@@ -892,87 +961,98 @@ function updateTicket() {
     const feeAmt = notional * FEES.spot[liquidity];
     const total = side === "buy" ? notional + feeAmt : notional - feeAmt;
     const holding = portfolio?.holdings?.find((h) => h.symbol === s.symbol);
-    const after = cash - total;
-    const feeRow = row("ticket.fee", fmt.money(feeAmt), "", { liquidity: t(LIQ_LABEL[liquidity]), rate: feeRateText(FEES.spot[liquidity]) });
-    const priceRow = type === "market"
-      ? row(side === "buy" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, fill, { withSymbol: true }))
-      : row(type === "limit" ? "ticket.limitPrice" : "ticket.stopPrice", usdPrice(s, fill), "", { currency: BASE_CURRENCY });
-    const holdRow = type === "market" ? "" : row("ticket.onHold",
-      side === "buy" ? fmt.money(total) : th("ticket.holdQty", { count: qtyText(s, qty), symbol: s.symbol }));
-    est.innerHTML = priceRow + holdRow + feeRow + (side === "buy"
-      ? `<div><dt>${th("ticket.estCost")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
-        row("ticket.cashAfter", `<span class="${after < 0 ? "down" : ""}">${fmt.money(after)}</span>`, "bt-rule")
-      : `<div><dt>${th("ticket.estProceeds")}</dt><dd class="bt-strong">${fmt.money(total)}</dd></div>` +
-        row("ticket.youHold", th("ticket.holdQty", { count: holding ? holding.shares : 0, symbol: s.symbol }), "bt-rule"));
-
-    if (holding && side === "buy") {
-      heldEl.innerHTML = `${ICON_INFO}<span>${th("ticket.heldSpot", {
-        count: holding.shares, symbol: s.symbol, price: quote(s, holding.avgCost, { withSymbol: true }) })}</span>`;
-      heldEl.hidden = false;
-    } else heldEl.hidden = true;
-
+    if (type === "market") row(side === "buy" ? "ticket.bestAsk" : "ticket.bestBid", quote(s, fill, { withSymbol: true }));
+    else {
+      row(type === "limit" ? "ticket.limitPrice" : "ticket.stopPrice", usdPrice(s, fill), { currency: BASE_CURRENCY });
+      row("ticket.onHold", side === "buy" ? fmt.money(total) : th("ticket.holdQty", { count: qtyText(s, qty), symbol: s.symbol }));
+    }
+    feeRow(feeAmt, liquidity, FEES.spot[liquidity]);
+    if (side === "buy") {
+      need = total;
+      row("ticket.estCost", fmt.money(total));
+      row("ticket.cashAfter", `<span class="${total > cash ? "down" : ""}">${fmt.money(cash - total)}</span>`);
+      if (holding) held = t("ticket.heldSpot", { count: holding.shares, symbol: s.symbol, price: quote(s, holding.avgCost, { withSymbol: true }) });
+    } else {
+      const free = holding?.available || 0;
+      if (qty > free) unitsShort = free;
+      row("ticket.estProceeds", fmt.money(total));
+      row("ticket.youHold", th("ticket.holdQty", { count: holding ? holding.shares : 0, symbol: s.symbol }));
+    }
     const btnKey = type === "market" ? (side === "buy" ? "ticket.btnBuy" : "ticket.btnSell")
       : type === "limit" ? (side === "buy" ? "ticket.btnLimitBuy" : "ticket.btnLimitSell")
       : (side === "buy" ? "ticket.btnStopBuy" : "ticket.btnStopSell");
-    btn.textContent = t(btnKey, { count: qty, symbol: s.symbol, price: usdPrice(s, fill) });
+    label = t(btnKey, { count: qty, symbol: s.symbol, price: usdPrice(s, fill) });
   }
-  btn.disabled = qty <= 0 || (effType(s) !== "market" && !(triggerPx > 0));
+
+  const pos = isSpot(s) ? null : marginPosition(s);
+  if (pos) {
+    held = `${t("ticket.heldFuture", { direction: sideLabel(pos.direction), count: pos.contracts ?? pos.quantity, symbol: s.symbol })} ${
+      t(pos.direction === side ? "ticket.heldAdds" : "ticket.heldReduces")}`;
+    // Trading against a position releases margin; the server does that sum.
+    if (pos.direction !== side) need = 0;
+  }
+
+  const cashShort = need - cash > 0.005 ? need - cash : 0;
+  const problem = cashShort ? t("ticket.needCash", { amount: fmt.money(cashShort) })
+    : unitsShort !== null ? t("ticket.needUnits", { count: qtyText(s, unitsShort), symbol: s.symbol }) : "";
+  const help = $("qty-help");
+  help.textContent = problem || ticketHelp;
+  help.className = problem ? "acme-error" : "acme-help";
+  $("qty").setAttribute("aria-invalid", String(!!problem));
+
+  setHTML($("ticket-est"), est);
+  $("ticket-held").textContent = held;
+  $("ticket-held").hidden = !held;
+  const btn = $("place-order");
+  btn.textContent = label;
+  btn.disabled = placing || !!problem || qty <= 0 || (effType(s) !== "market" && !(triggerPx > 0));
 }
 
 // --- your position in the selected instrument ------------------------------
 function renderHolding() {
   const s = stocks[selected];
   const card = $("holding-card");
-  if (!s) { card.innerHTML = ""; card.hidden = true; return; }
-  card.hidden = false;
-  const fut = isFuture(s);
-  const perp = isPerp(s);
-  const held = isLevered(s) ? positionOf(s)
-    : fut ? portfolio?.positions?.find((p) => p.symbol === s.symbol)
-    : portfolio?.holdings?.find((h) => h.symbol === s.symbol);
-  const item = (key, v, cls = "") => `<div><dt>${th(key)}</dt><dd class="num${cls}">${v}</dd></div>`;
+  card.hidden = !s;
+  if (!s) return;
+  const spot = isSpot(s);
+  const held = spot ? portfolio?.holdings?.find((h) => h.symbol === s.symbol) : marginPosition(s);
+  const item = (key, v, cls = "") => `<div><dt>${th(key)}</dt><dd class="${cls.trim()}">${v}</dd></div>`;
   const pl = (n, pct) => `${fmt.money(n, { signed: true })} (${fmt.pct(pct)})`;
 
-  let body;
+  let rows = "";
   if (held && isFx(s)) {
-    body = `<dl class="bt-holding__grid">
-      ${item("positions.colSide", esc(`${sideLabel(held.direction)} ${fmt.int(held.quantity)} · ${lev(held.leverage)}`), " bt-holding__big")}
-      ${item("holding.margin", fmt.money(held.margin), " bt-holding__big")}
-      ${item("positions.colEntry", quote(s, held.entry))}
-      ${item("fx.colStopOut", quote(s, held.liquidationPrice))}
-      ${item("perp.colPL", `${fmt.money(held.unrealizedPL, { signed: true })} (${esc(t("fx.pips", { count: held.pips }))})`, plClass(held.unrealizedPL))}
-      ${item("fx.colSwap", fmt.money(held.swap, { signed: true }))}
-    </dl>`;
-  } else if (held && perp) {
-    body = `<dl class="bt-holding__grid">
-      ${item("positions.colSide", esc(`${sideLabel(held.direction)} ${qtyText(s, held.quantity)} · ${lev(held.leverage)}`), " bt-holding__big")}
-      ${item("holding.margin", fmt.money(held.margin), " bt-holding__big")}
-      ${item("positions.colEntry", quote(s, held.entry))}
-      ${item("perp.colLiq", quote(s, held.liquidationPrice))}
-      ${item("perp.colPL", pl(held.unrealizedPL, held.roePct), plClass(held.unrealizedPL))}
-      ${item("perp.colFunding", fmt.money(held.funding, { signed: true }))}
-    </dl>`;
-  } else if (!held) {
-    body = `<p class="bt-holding__none">${th("holding.none", { symbol: s.symbol })}</p>`;
-  } else if (fut) {
-    body = `<dl class="bt-holding__grid">
-      ${item("positions.colSide", esc(t("stat.holdFuture", { direction: sideLabel(held.direction), count: held.contracts })), " bt-holding__big")}
-      ${item("holding.margin", fmt.money(held.margin), " bt-holding__big")}
-      ${item("positions.colEntry", quote(s, held.entry))}
-      ${item("positions.colOpenPL", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL))}
-    </dl>`;
-  } else {
-    body = `<dl class="bt-holding__grid">
-      ${item("ticket.quantity", qtyText(s, held.shares), " bt-holding__big")}
-      ${item("holding.value", fmt.money(held.marketValue), " bt-holding__big")}
-      ${item("holding.avgCost", quote(s, held.avgCost, { withSymbol: true }))}
-      ${item("holding.unrealized", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL))}
-    </dl>`;
+    rows = item("positions.colSide", esc(`${sideLabel(held.direction)} ${fmt.int(held.quantity)} · ${lev(held.leverage)}`)) +
+      item("holding.margin", fmt.money(held.margin)) +
+      item("positions.colEntry", quote(s, held.entry)) +
+      item("fx.colStopOut", quote(s, held.liquidationPrice)) +
+      item("perp.colPL", `${fmt.money(held.unrealizedPL, { signed: true })} (${esc(t("fx.pips", { count: held.pips }))})`, plClass(held.unrealizedPL)) +
+      item("fx.colSwap", fmt.money(held.swap, { signed: true }));
+  } else if (held && isPerp(s)) {
+    rows = item("positions.colSide", esc(`${sideLabel(held.direction)} ${qtyText(s, held.quantity)} · ${lev(held.leverage)}`)) +
+      item("holding.margin", fmt.money(held.margin)) +
+      item("positions.colEntry", quote(s, held.entry)) +
+      item("perp.colLiq", quote(s, held.liquidationPrice)) +
+      item("perp.colPL", pl(held.unrealizedPL, held.roePct), plClass(held.unrealizedPL)) +
+      item("perp.colFunding", fmt.money(held.funding, { signed: true }));
+  } else if (held && isFuture(s)) {
+    rows = item("positions.colSide", th("stat.holdFuture", { direction: sideLabel(held.direction), count: held.contracts })) +
+      item("holding.margin", fmt.money(held.margin)) +
+      item("positions.colEntry", quote(s, held.entry)) +
+      item("positions.colOpenPL", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL));
+  } else if (held) {
+    rows = item("ticket.quantity", qtyText(s, held.shares)) +
+      item("holding.value", fmt.money(held.marketValue)) +
+      item("holding.avgCost", quote(s, held.avgCost, { withSymbol: true })) +
+      item("holding.unrealized", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL));
   }
-  card.innerHTML = `
-    <h2 id="holding-h" class="bt-card-title">${th("holding.title", { symbol: s.symbol })}</h2>
-    ${body}
-    <a class="bt-holding__link" href="${isFx(s) ? "#forex" : perp ? "#perps" : fut ? "#futures" : "#portfolio"}">${th("holding.seeAll")}</a>`;
+  const canClose = held && (!spot || held.available > 0);
+  setHTML(card, `
+    <h2 id="holding-h" class="card-title">${th("holding.title", { symbol: s.symbol })}</h2>
+    ${held ? `<dl class="bt-rows">${rows}</dl>` : `<p class="caption bt-muted">${th("holding.none", { symbol: s.symbol })}</p>`}
+    <div class="bt-actions-row">
+      <a href="#portfolio">${th("holding.seeAll")}</a>
+      ${canClose ? closeButton(s.symbol, s.kind, "holding.close") : ""}
+    </div>`);
 }
 
 function renderTicket() {
@@ -981,6 +1061,8 @@ function renderTicket() {
   if (!s || ticketKey !== ticketId()) buildTicket();
   updateTicket();
   renderHolding();
+  $("open-ticket").textContent = s ? t("ticket.open", { symbol: s.symbol }) : "";
+  $("ticket-back").textContent = s ? t("ticket.back", { symbol: s.symbol }) : "";
 }
 
 function selectStock(symbol) {
@@ -990,6 +1072,11 @@ function selectStock(symbol) {
   // (forex trades in 1,000-unit micro lots).
   if (changed) { side = ticketSides(stocks[symbol])[0]; qty = Math.max(1, stocks[symbol].step); }
   selected = symbol;
+  // One whole coin can cost more than the account holds; start those at a
+  // quarter of what it can buy rather than on an error.
+  if (changed && (isFractional(stocks[symbol]) || isPerp(stocks[symbol])) && qty > maxQty(stocks[symbol])) {
+    qty = floorToStep(stocks[symbol], maxQty(stocks[symbol]) / 4) || qty;
+  }
   renderMarketList();
   renderChart();
   renderTicket();
@@ -1009,8 +1096,9 @@ async function postJSON(url, body) {
 async function submitOrder() {
   const s = stocks[selected];
   if (!s || qty <= 0) { toast(t("toast.enterQty"), true); return; }
-  const btn = $("place-order");
-  if (btn) btn.disabled = true;
+  if (placing) return;
+  placing = true;
+  updateTicket();
 
   const type = effType(s);
   try {
@@ -1027,6 +1115,7 @@ async function submitOrder() {
         });
     if (!res.ok) { toast(errorText(data, "toast.rejected"), true); return; }
     portfolio = data.portfolio;
+    closeTicket();
     const o = data.order;
     if (o.status === "open") {
       toast(t(o.type === "limit" ? "toast.placedLimit" : "toast.placedStop", {
@@ -1041,8 +1130,22 @@ async function submitOrder() {
   } catch {
     toast(t("toast.network"), true);
   } finally {
-    if (btn) btn.disabled = qty <= 0;
+    placing = false;
+    updateTicket();
   }
+}
+
+// The compact list has no Cancel button to press deliberately (the whole row
+// is the control), so it asks first.
+async function askCancel(id) {
+  const o = openOrders.find((x) => x.id === id);
+  if (!o) return;
+  const inst = stocks[o.symbol] || { kind: "spot" };
+  if (await confirmAction({
+    title: t("confirm.cancelTitle"),
+    body: t("confirm.cancelBody", { order: orderText(o, inst), held: heldText(o, inst) }),
+    yes: t("confirm.cancelYes"), no: t("confirm.keepOrder"),
+  })) await cancelOrder(id);
 }
 
 async function cancelOrder(id) {
@@ -1058,27 +1161,37 @@ async function cancelOrder(id) {
 }
 
 // --- open orders ------------------------------------------------------
+const heldText = (o, inst) =>
+  o.side === "buy" ? fmt.money(o.reserved) : t("ticket.holdQty", { count: qtyText(inst, o.reserved), symbol: o.symbol });
+const orderText = (o, inst) => `${sideLabel(o.side)} ${qtyText(inst, o.quantity)} ${o.symbol} · ${t(TYPE_LABEL[o.type])} ${quote(inst, o.limitPrice ?? o.stopPrice, { withSymbol: true })}`;
+const orderCell = (label, symbol, sub) =>
+  `<td><strong>${esc(label)}</strong> <span class="mono">${esc(symbol)}</span><span class="bt-sub"><bdi>${sub}</bdi></span></td>`;
+
 function renderOpenOrders() {
-  const body = $("open-body");
   $("open-meta").textContent = openOrders.length ? t("open.meta", { count: openOrders.length }) : "";
-  if (!openOrders.length) { setHTML(body, `<p class="bt-empty-card">${th("open.empty")}</p>`); return; }
-  const changed = setHTML(body, tableHTML(
-    [["open.colPlaced"], ["orders.colOrder"], ["open.colType"], ["orders.colQty", 1], ["open.colPrice", 1], ["open.colHeld", 1], [null]],
+  setHTML($("open-body"), !openOrders.length ? emptyHTML("open.empty") : tableHTML("open.title",
+    [["open.colPlaced", 12], ["orders.colOrder", 23], ["orders.colQty", 12, 1], ["open.colPrice", 14, 1], ["open.colHeld", 16, 1], ["open.colType", 13], [null, 10, 1]],
     openOrders.map((o) => {
       const inst = stocks[o.symbol] || { kind: "spot" };
-      const held = o.side === "buy" ? fmt.money(o.reserved) : `${qtyText(inst, o.reserved)} ${esc(o.symbol)}`;
       return `<tr>
-        <td class="bt-time">${fmt.time(o.createdAt)}</td>
-        <td><strong>${esc(sideLabel(o.side))}</strong> <span class="mono">${esc(o.symbol)}</span></td>
+        <td class="bt-muted">${fmt.time(o.createdAt)}</td>
+        ${orderCell(sideLabel(o.side), o.symbol, esc(inst.name || ""))}
+        <td class="acme-table__num">${qtyText(inst, o.quantity)}</td>
+        <td class="acme-table__num">${quote(inst, o.limitPrice ?? o.stopPrice)}</td>
+        <td class="acme-table__num">${esc(heldText(o, inst))}</td>
         <td>${th(TYPE_LABEL[o.type])}</td>
-        <td class="mn-table__num">${qtyText(inst, o.quantity)}</td>
-        <td class="mn-table__num">${quote(inst, o.limitPrice ?? o.stopPrice)}</td>
-        <td class="mn-table__num">${held}</td>
-        <td class="bt-actions"><button type="button" class="mn-btn mn-btn--secondary mn-btn--sm" data-cancel="${o.id}">${th("open.cancel")}</button></td>
+        <td class="acme-table__num"><button type="button" class="acme-btn acme-btn--secondary acme-btn--sm" ${act("cancel", o.id)}
+          aria-label="${esc(`${t("open.cancel")}: ${orderText(o, inst)}`)}">${th("open.cancel")}</button></td>
       </tr>`;
+    })) + listHTML("open.title", openOrders.map((o) => {
+      const inst = stocks[o.symbol] || { kind: "spot" };
+      return {
+        action: act("ask-cancel", o.id),
+        title: `${esc(`${sideLabel(o.side)} ${qtyText(inst, o.quantity)}`)} <span class="mono">${esc(o.symbol)}</span>`,
+        meta: esc(`${t(TYPE_LABEL[o.type])} · ${quote(inst, o.limitPrice ?? o.stopPrice, { withSymbol: true })}`),
+        value: esc(heldText(o, inst)), sub: th("open.colHeld"),
+      };
     })));
-  if (changed) body.querySelectorAll("[data-cancel]").forEach((b) =>
-    b.addEventListener("click", () => cancelOrder(Number(b.dataset.cancel))));
 }
 
 // Toast resting orders that filled (or were rejected) since the last poll,
@@ -1110,6 +1223,30 @@ function noticeFills(open, history) {
   prevOpenIds = openIds;
 }
 
+async function askClose(symbol, kind) {
+  const s = stocks[symbol];
+  if (!s || !portfolio) return;
+  const price = quote(s, s.price, { withSymbol: true });
+  let body, yes;
+  if (kind === "spot") {
+    const h = portfolio.holdings?.find((x) => x.symbol === symbol);
+    if (!h || !(h.available > 0)) return;
+    const count = qtyText(s, h.available);
+    body = t("confirm.sellBody", { count, symbol, price });
+    if (h.reserved > 0) body += " " + t("confirm.onHold", { count: qtyText(s, h.reserved), symbol });
+    yes = t("ticket.btnSell", { count, symbol });
+  } else {
+    const p = marginPosition(s);
+    if (!p) return;
+    const count = qtyText(s, p.contracts ?? p.quantity);
+    body = t("confirm.closeBody", { position: `${sideLabel(p.direction)} ${count} ${symbol}`, price });
+    yes = t("confirm.closeYes", { count, symbol });
+  }
+  if (await confirmAction({ title: t("confirm.closeTitle", { symbol }), body, yes, no: t("confirm.keepPosition") })) {
+    await closePosition(symbol, kind);
+  }
+}
+
 async function closePosition(symbol, kind) {
   try {
     if (kind === "future" || kind === "perp" || kind === "fx") {
@@ -1133,180 +1270,180 @@ async function closePosition(symbol, kind) {
   }
 }
 
-// --- spot holdings + futures positions tables ------------------------------
-function tableHTML(head, rows) {
-  return `<div class="bt-table-scroll"><table class="mn-table">
-    <thead><tr>${head.map(([key, num]) => key
-      ? `<th scope="col"${num ? ' class="mn-table__num"' : ""}>${th(key)}</th>`
-      : `<th scope="col"><span class="sr-only">${th("positions.colActions")}</span></th>`).join("")}</tr></thead>
+// --- positions: a table, and the same rows as a list for compact ------------
+const emptyHTML = (key) => `<p class="bt-empty">${th(key)}</p>`;
+
+// head: [message key or null for the actions column, width %, numeric?]
+function tableHTML(caption, head, rows) {
+  return `<div class="bt-table-scroll"><table class="acme-table bt-table">
+    <caption class="acme-visually-hidden">${th(caption)}</caption>
+    <thead><tr>${head.map(([key, width, num]) =>
+      `<th scope="col" style="width:${width}%"${num ? ' class="acme-table__num"' : ""}>${
+        key ? th(key) : `<span class="acme-visually-hidden">${th("positions.colActions")}</span>`}</th>`).join("")}</tr></thead>
     <tbody>${rows.join("")}</tbody>
   </table></div>`;
 }
 
-const instrumentCell = (symbol, name) =>
-  `<td><button class="bt-row-btn" data-symbol="${esc(symbol)}"><span class="mono">${esc(symbol)}</span><span class="bt-row-name">${esc(name)}</span></button></td>`;
-const closeCell = (symbol, kind, disabled = false) =>
-  `<td class="bt-actions"><button type="button" class="mn-btn mn-btn--${kind === "future" ? "secondary" : "ghost"} mn-btn--sm" data-close="${esc(symbol)}" data-kind="${kind}"${disabled ? " disabled" : ""}>${th("side.close")}</button></td>`;
+// rows: { href or action, title, meta, value, sub, cls }, already escaped.
+function listHTML(label, rows) {
+  return `<div class="bt-list"><ul class="acme-list" aria-label="${th(label)}">${rows.map((r) => {
+    const tag = r.href ? "a" : r.action ? "button" : "div";
+    return `<li><${tag} class="acme-list__row"${r.href ? ` href="${esc(r.href)}"` : r.action ? ` type="button" ${r.action}` : ""}>
+      <span class="acme-list__body"><span class="acme-list__title">${r.title}</span><span class="acme-list__meta">${r.meta}</span></span>
+      <span class="acme-list__value${r.cls || ""}">${r.value}${r.sub ? `<span class="bt-sub">${r.sub}</span>` : ""}</span>
+    </${tag}></li>`;
+  }).join("")}</ul></div>`;
+}
 
-function wireTable(body) {
-  body.querySelectorAll(".bt-row-btn").forEach((b) =>
-    b.addEventListener("click", () => selectStock(b.dataset.symbol)));
-  body.querySelectorAll("[data-close]").forEach((b) =>
-    b.addEventListener("click", () => closePosition(b.dataset.close, b.dataset.kind)));
+const POSITION_WIDTHS = [21, 15, 11, 11, 11, 12, 11, 8];
+const positionHead = (...keys) => [...keys, null].map((key, i) => [key, POSITION_WIDTHS[i], i > 1]);
+const instrumentCell = (symbol, name) =>
+  `<td><a class="bt-row-btn" href="${esc(marketHref(symbol))}"><span class="mono">${esc(symbol)}</span><span class="bt-row-name"><bdi>${esc(name)}</bdi></span></a></td>`;
+const closeButton = (symbol, kind, key = "side.close", disabled = false) =>
+  `<button type="button" class="acme-btn acme-btn--secondary acme-btn--sm" ${act("close-" + kind, symbol)}${
+    key === "side.close" ? ` aria-label="${esc(`${t(key)} ${symbol}`)}"` : ""}${disabled ? " disabled" : ""}>${th(key)}</button>`;
+const numCell = (v, sub = "", cls = "") =>
+  `<td class="acme-table__num${cls}">${v}${sub && `<span class="bt-sub">${sub}</span>`}</td>`;
+const levText = (n) => `${t("stat.leverage")} ${lev(n)}`;
+
+// One section of the portfolio: count, then table + list, or the empty note.
+function renderPositions({ meta, body, title, empty, items, head, cells, row }) {
+  $(meta).textContent = items.length ? t("positions.meta", { count: items.length }) : "";
+  setHTML($(body), !items.length ? emptyHTML(empty)
+    : tableHTML(title, head, items.map((p) => `<tr>${instrumentCell(p.symbol, p.name)}${cells(p)}</tr>`)) +
+      listHTML(title, items.map((p) => ({
+        href: marketHref(p.symbol), title: `<span class="mono">${esc(p.symbol)}</span>`,
+        value: fmt.money(p.unrealizedPL, { signed: true }), cls: plClass(p.unrealizedPL), ...row(p),
+      }))));
 }
 
 function renderPortfolio() {
   if (!portfolio) return;
-  const holdings = portfolio.holdings || [];
-  const positions = portfolio.positions || [];
+  const plCell = (p, sub) => numCell(fmt.money(p.unrealizedPL, { signed: true }), sub, plClass(p.unrealizedPL));
+  const sideCell = (text, sub) => `<td>${esc(text)}<span class="bt-sub">${esc(sub)}</span></td>`;
+  const closeCell = (p, kind, disabled) => `<td class="acme-table__num">${closeButton(p.symbol, kind, "side.close", disabled)}</td>`;
 
-  const spot = $("spot-body");
-  $("spot-meta").textContent = holdings.length ? t("positions.meta", { count: holdings.length }) : "";
-  if (setHTML(spot, !holdings.length ? `<p class="bt-empty-card">${th("positions.spotEmpty")}</p>`
-    : tableHTML(
-      [["positions.colInstrument"], ["positions.colQty", 1], ["holding.avgCost", 1], ["ticket.price", 1],
-       ["holding.value", 1], ["holding.unrealized", 1], [null]],
-      holdings.map((h) => {
-        const inst = stocks[h.symbol] || { kind: "spot" };
-        const onHold = h.reserved > 0
-          ? `<span class="bt-row-name">${th("holding.inOrders", { count: qtyText(inst, h.reserved) })}</span>` : "";
-        return `<tr>${instrumentCell(h.symbol, h.name)}
-          <td class="mn-table__num">${qtyText(inst, h.shares)}${onHold}</td>
-          <td class="mn-table__num">${quote(inst, h.avgCost)}</td>
-          <td class="mn-table__num">${quote(inst, h.price)}</td>
-          <td class="mn-table__num bt-pl">${fmt.money(h.marketValue)}</td>
-          <td class="mn-table__num bt-pl${plClass(h.unrealizedPL)}">${fmt.money(h.unrealizedPL, { signed: true })}</td>
-          ${closeCell(h.symbol, "spot", !(h.available > 0))}</tr>`;
-      })))) wireTable(spot);
+  renderPositions({
+    meta: "spot-meta", body: "spot-body", title: "summary.spot", empty: "positions.spotEmpty",
+    items: portfolio.holdings || [],
+    head: positionHead("positions.colInstrument", "ticket.quantity", "holding.avgCost", "ticket.price", "positions.colToday", "holding.value", "positions.colOpenPL"),
+    cells: (h) => {
+      const inst = stocks[h.symbol] || { kind: "spot" };
+      const today = inst.changePct ?? 0;
+      return `<td>${qtyText(inst, h.shares)}${h.reserved > 0 ? `<span class="bt-sub">${th("holding.inOrders", { count: qtyText(inst, h.reserved) })}</span>` : ""}</td>` +
+        numCell(quote(inst, h.avgCost)) + numCell(quote(inst, h.price)) + numCell(fmt.pct(today), "", plClass(today)) +
+        numCell(fmt.money(h.marketValue)) + plCell(h, fmt.pct(h.unrealizedPLPct)) + closeCell(h, "spot", !(h.available > 0));
+    },
+    row: (h) => ({ meta: `${qtyText(stocks[h.symbol], h.shares)} · ${fmt.money(h.marketValue)}`, sub: fmt.pct(h.unrealizedPLPct) }),
+  });
 
-  const fut = $("futures-body");
-  $("fut-meta").textContent = positions.length ? t("positions.meta", { count: positions.length }) : "";
-  if (setHTML(fut, !positions.length ? `<p class="bt-empty-card">${th("positions.futuresEmpty")}</p>`
-    : tableHTML(
-      [["positions.colContract"], ["positions.colSide"], ["ticket.contracts", 1], ["positions.colEntry", 1],
-       ["positions.colMark", 1], ["stat.notional", 1], ["holding.margin", 1], ["positions.colOpenPL", 1], [null]],
-      positions.map((p) => {
-        const inst = stocks[p.symbol] || { kind: "future" };
-        return `<tr>${instrumentCell(p.symbol, p.leverage ? `${p.name} · ${lev(p.leverage)}` : p.name)}
-          <td><span class="mn-badge">${esc(sideLabel(p.direction))}</span></td>
-          <td class="mn-table__num">${fmt.int(p.contracts)}</td>
-          <td class="mn-table__num">${quote(inst, p.entry)}</td>
-          <td class="mn-table__num">${quote(inst, p.mark)}</td>
-          <td class="mn-table__num">${fmt.money(p.notional)}</td>
-          <td class="mn-table__num">${fmt.money(p.margin)}</td>
-          <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}</td>
-          ${closeCell(p.symbol, "future")}</tr>`;
-      })))) wireTable(fut);
+  renderPositions({
+    meta: "fut-meta", body: "futures-body", title: "positions.futuresTitle", empty: "positions.futuresEmpty",
+    items: portfolio.positions || [],
+    head: positionHead("positions.colContract", "positions.colSide", "positions.colEntry", "positions.colMark", "stat.expiresIn", "holding.margin", "positions.colOpenPL"),
+    cells: (p) => {
+      const inst = stocks[p.symbol] || { kind: "future" };
+      return sideCell(`${sideLabel(p.direction)} ${fmt.int(p.contracts)}`, p.leverage ? levText(p.leverage) : "") +
+        numCell(quote(inst, p.entry)) + numCell(quote(inst, p.mark)) +
+        numCell(inst.daysToExpiry === undefined ? "—" : th("stat.days", { count: inst.daysToExpiry })) +
+        numCell(fmt.money(p.margin), `${th("stat.notional")} ${fmt.money(p.notional)}`) +
+        plCell(p, fmt.pct(p.unrealizedPLPct)) + closeCell(p, "future");
+    },
+    row: (p) => ({ meta: esc(`${sideLabel(p.direction)} ${fmt.int(p.contracts)}${p.leverage ? ` · ${lev(p.leverage)}` : ""} · ${fmt.money(p.margin)}`), sub: fmt.pct(p.unrealizedPLPct) }),
+  });
 
-  const perpsEl = $("perps-body");
-  const perps = portfolio.perpPositions || [];
-  $("perps-meta").textContent = perps.length ? t("positions.meta", { count: perps.length }) : "";
-  if (setHTML(perpsEl, !perps.length ? `<p class="bt-empty-card">${th("perp.empty")}</p>`
-    : tableHTML(
-      [["positions.colContract"], ["positions.colSide"], ["perp.colSize", 1], ["positions.colEntry", 1], ["positions.colMark", 1],
-       ["perp.colLiq", 1], ["holding.margin", 1], ["perp.colFunding", 1], ["perp.colPL", 1], [null]],
-      perps.map((p) => {
-        const inst = stocks[p.symbol] || { kind: "perp" };
-        return `<tr>${instrumentCell(p.symbol, `${p.name} · ${lev(p.leverage)}`)}
-          <td><span class="mn-badge">${esc(sideLabel(p.direction))}</span></td>
-          <td class="mn-table__num">${qtyText(inst, p.quantity)}</td>
-          <td class="mn-table__num">${quote(inst, p.entry)}</td>
-          <td class="mn-table__num">${quote(inst, p.mark)}</td>
-          <td class="mn-table__num">${quote(inst, p.liquidationPrice)}</td>
-          <td class="mn-table__num">${fmt.money(p.margin)}</td>
-          <td class="mn-table__num">${fmt.money(p.funding, { signed: true })}</td>
-          <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}<span class="bt-row-name">${fmt.pct(p.roePct)}</span></td>
-          ${closeCell(p.symbol, "perp")}</tr>`;
-      })))) wireTable(perpsEl);
+  renderPositions({
+    meta: "perps-meta", body: "perps-body", title: "perp.title", empty: "perp.empty",
+    items: portfolio.perpPositions || [],
+    head: positionHead("positions.colContract", "positions.colSide", "positions.colEntry", "positions.colMark", "perp.colLiq", "holding.margin", "perp.colPL"),
+    cells: (p) => {
+      const inst = stocks[p.symbol] || { kind: "perp" };
+      return sideCell(`${sideLabel(p.direction)} ${qtyText(inst, p.quantity)}`, levText(p.leverage)) +
+        numCell(quote(inst, p.entry)) + numCell(quote(inst, p.mark)) + numCell(quote(inst, p.liquidationPrice)) +
+        numCell(fmt.money(p.margin), `${th("perp.colFunding")} ${fmt.money(p.funding, { signed: true })}`) +
+        plCell(p, fmt.pct(p.roePct)) + closeCell(p, "perp");
+    },
+    row: (p) => {
+      const inst = stocks[p.symbol] || { kind: "perp" };
+      return { meta: esc(`${sideLabel(p.direction)} ${qtyText(inst, p.quantity)} · ${lev(p.leverage)} · ${t("perp.colLiq")} ${quote(inst, p.liquidationPrice)}`), sub: fmt.pct(p.roePct) };
+    },
+  });
 
-  const fxEl = $("fx-body");
-  const fxPos = portfolio.fxPositions || [];
-  $("fx-meta").textContent = fxPos.length ? t("positions.meta", { count: fxPos.length }) : "";
-  if (setHTML(fxEl, !fxPos.length ? `<p class="bt-empty-card">${th("fx.empty")}</p>`
-    : tableHTML(
-      [["fx.colPair"], ["positions.colSide"], ["fx.colUnits", 1], ["positions.colEntry", 1], ["positions.colMark", 1],
-       ["fx.colPips", 1], ["fx.colStopOut", 1], ["holding.margin", 1], ["fx.colSwap", 1], ["perp.colPL", 1], [null]],
-      fxPos.map((p) => {
-        const inst = stocks[p.symbol] || { kind: "fx", priceDecimals: 5 };
-        return `<tr>${instrumentCell(p.symbol, `${p.name} · ${lev(p.leverage)}`)}
-          <td><span class="mn-badge">${esc(sideLabel(p.direction))}</span></td>
-          <td class="mn-table__num">${fmt.int(p.quantity)}<span class="bt-row-name">${th("fx.lot", { count: p.lots })}</span></td>
-          <td class="mn-table__num">${quote(inst, p.entry)}</td>
-          <td class="mn-table__num">${quote(inst, p.mark)}</td>
-          <td class="mn-table__num">${fmt.qty(p.pips, 1)}</td>
-          <td class="mn-table__num">${quote(inst, p.liquidationPrice)}</td>
-          <td class="mn-table__num">${fmt.money(p.margin)}</td>
-          <td class="mn-table__num">${fmt.money(p.swap, { signed: true })}</td>
-          <td class="mn-table__num bt-pl${plClass(p.unrealizedPL)}">${fmt.money(p.unrealizedPL, { signed: true })}<span class="bt-row-name">${fmt.pct(p.roePct)}</span></td>
-          ${closeCell(p.symbol, "fx")}</tr>`;
-      })))) wireTable(fxEl);
+  renderPositions({
+    meta: "fx-meta", body: "fx-body", title: "fx.title", empty: "fx.empty",
+    items: portfolio.fxPositions || [],
+    head: positionHead("fx.colPair", "positions.colSide", "positions.colEntry", "fx.colRate", "fx.colStopOut", "holding.margin", "perp.colPL"),
+    cells: (p) => {
+      const inst = stocks[p.symbol] || { kind: "fx", priceDecimals: 5 };
+      return sideCell(`${sideLabel(p.direction)} ${fmt.int(p.quantity)}`, `${t("fx.lot", { count: p.lots })} · ${levText(p.leverage)}`) +
+        numCell(quote(inst, p.entry)) + numCell(quote(inst, p.mark)) + numCell(quote(inst, p.liquidationPrice)) +
+        numCell(fmt.money(p.margin), `${th("fx.colSwap")} ${fmt.money(p.swap, { signed: true })}`) +
+        plCell(p, `${th("fx.pips", { count: p.pips })} · ${fmt.pct(p.roePct)}`) + closeCell(p, "fx");
+    },
+    row: (p) => {
+      const inst = stocks[p.symbol] || { kind: "fx", priceDecimals: 5 };
+      return { meta: esc(`${sideLabel(p.direction)} ${fmt.int(p.quantity)} · ${lev(p.leverage)} · ${t("fx.colStopOut")} ${quote(inst, p.liquidationPrice)}`), sub: fmt.pct(p.roePct) };
+    },
+  });
 }
 
 // --- order history ------------------------------------------------------
-function orderRow(o) {
+// What a row says, shared by the table and the compact list.
+function describeOrder(o) {
+  const realized = `<span class="${plClass(o.realizedPL).trim()}">${th("orders.realized", { amount: fmt.money(o.realizedPL, { signed: true }) })}</span>`;
+  const status = o.action === "liquidation" ? "perp.liquidated" : o.action === "stopout" ? "fx.stoppedOut"
+    : o.status === "cancelled" ? "orders.cancelled" : o.status === "rejected" ? "orders.rejected" : "orders.filled";
   let label, total;
   if (o.kind === "perp" || o.kind === "fx") {
     label = (o.action === "liquidation" ? t("perp.liquidated") : o.action === "stopout" ? t("fx.stoppedOut")
       : sideLabel(o.action === "close" ? "close" : o.direction))
       + " · " + lev(o.leverage);
-    total = o.action === "open"
-      ? th("positions.margin", { amount: fmt.money(o.margin) })
-      : `<span class="${plClass(o.realizedPL).trim()}">${th("orders.realized", { amount: fmt.money(o.realizedPL, { signed: true }) })}</span>`;
+    total = o.action === "open" ? th("positions.margin", { amount: fmt.money(o.margin) }) : realized;
   } else if (o.kind === "future") {
     label = sideLabel(o.action === "close" ? "close" : o.direction);
-    total = o.action === "close"
-      ? `<span class="${plClass(o.realizedPL).trim()}">${th("orders.realized", { amount: fmt.money(o.realizedPL, { signed: true }) })}</span>`
-      : th("positions.margin", { amount: fmt.money(o.margin) });
+    total = o.action === "close" ? realized : th("positions.margin", { amount: fmt.money(o.margin) });
   } else {
     label = sideLabel(o.side) + (o.type && o.type !== "market" ? " · " + t(TYPE_LABEL[o.type]) : "");
     total = o.status === "filled" ? fmt.money(o.total) : "—";
   }
-  const q = o.kind === "future" ? o.contracts : o.quantity;
+  const inst = stocks[o.symbol] || { kind: o.kind || "spot" };
+  return {
+    label, total, status, inst,
+    count: qtyText(inst, o.kind === "future" ? o.contracts : o.quantity),
+    price: o.price === undefined ? "—" : quote(inst, o.price),
+  };
+}
+
+function orderRow(o) {
+  const d = describeOrder(o);
   // Liquidations and stop-outs get a plain badge, not "Filled".
-  const status = o.action === "liquidation" ? `<span class="mn-badge">${th("perp.liquidated")}</span>`
-    : o.action === "stopout" ? `<span class="mn-badge">${th("fx.stoppedOut")}</span>`
-    : o.status === "cancelled" ? `<span class="mn-badge">${th("orders.cancelled")}</span>`
-    : o.status === "rejected" ? `<span class="mn-badge">${th("orders.rejected")}</span>`
-    : `<span class="mn-badge mn-badge--success">${ICON_CHECK}${th("orders.filled")}</span>`;
+  const badge = d.status === "orders.filled"
+    ? `<span class="acme-badge acme-badge--success">${ICON_CHECK}${th(d.status)}</span>`
+    : `<span class="acme-badge">${th(d.status)}</span>`;
   return `<tr>
-    <td class="bt-time">${fmt.time(o.timestamp)}</td>
-    <td><strong>${esc(label)}</strong> <span class="mono">${esc(o.symbol)}</span></td>
-    <td class="mn-table__num">${qtyText(stocks[o.symbol], q)}</td>
-    <td class="mn-table__num">${o.price === undefined ? "—" : quote(stocks[o.symbol] || { kind: o.kind }, o.price)}</td>
-    <td class="mn-table__num">${total}</td>
-    <td class="mn-table__num">${o.fee === undefined ? "—" : fmt.money(o.fee)}${
-      o.liquidity ? `<span class="bt-row-name">${th(LIQ_LABEL[o.liquidity])}</span>` : ""}</td>
-    <td>${status}</td>
+    <td class="bt-muted">${fmt.time(o.timestamp)}</td>
+    ${orderCell(d.label, o.symbol, esc(d.inst.name || ""))}
+    ${numCell(d.count)}${numCell(d.price)}${numCell(d.total)}
+    ${numCell(o.fee === undefined ? "—" : fmt.money(o.fee), o.liquidity ? th(LIQ_LABEL[o.liquidity]) : "")}
+    <td>${badge}</td>
   </tr>`;
 }
 
 function renderOrders() {
-  const body = $("orders-body");
-  $("orders-meta").textContent = orders.length
-    ? (orders.length > 25 ? t("orders.metaLatest", { shown: 25, count: orders.length }) : t("orders.meta", { count: orders.length }))
-    : "";
-  if (!orders.length) { setHTML(body, `<p class="bt-empty-card">${th("orders.empty")}</p>`); return; }
-  setHTML(body, `<div class="bt-table-scroll"><table class="mn-table">
-    <thead><tr>
-      <th scope="col">${th("orders.colTime")}</th><th scope="col">${th("orders.colOrder")}</th>
-      <th scope="col" class="mn-table__num">${th("orders.colQty")}</th><th scope="col" class="mn-table__num">${th("orders.colFill")}</th>
-      <th scope="col" class="mn-table__num">${th("orders.colTotal")}</th>
-      <th scope="col" class="mn-table__num">${th("orders.colFee")}</th><th scope="col">${th("orders.colStatus")}</th>
-    </tr></thead>
-    <tbody>${orders.slice(0, 25).map(orderRow).join("")}</tbody>
-  </table></div>`);
-}
-
-// --- nav: mark the section in view as current -----------------------------
-function syncNav() {
-  const links = [...document.querySelectorAll(".bt-nav a")];
-  let current = links[0];
-  for (const a of links) {
-    const target = document.querySelector(a.getAttribute("href"));
-    if (target && target.getBoundingClientRect().top <= 120) current = a;
-  }
-  if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 2) current = links[links.length - 1];
-  links.forEach((a) => (a === current ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  const shown = orders.slice(0, HISTORY_ROWS);
+  $("orders-meta").textContent = !orders.length ? ""
+    : orders.length > shown.length ? t("orders.metaLatest", { shown: shown.length, count: orders.length })
+    : t("orders.meta", { count: orders.length });
+  setHTML($("orders-body"), !shown.length ? emptyHTML("orders.empty") : tableHTML("orders.title",
+    [["orders.colTime", 12], ["orders.colOrder", 23], ["orders.colQty", 12, 1], ["orders.colFill", 14, 1], ["orders.colTotal", 16, 1], ["orders.colFee", 10, 1], ["orders.colStatus", 13]],
+    shown.map(orderRow)) + listHTML("orders.title", shown.map((o) => {
+      const d = describeOrder(o);
+      return {
+        title: `${esc(d.label)} ${esc(d.count)} <span class="mono">${esc(o.symbol)}</span>`,
+        meta: `${th(d.status)} · ${esc(d.price)} · ${fmt.time(o.timestamp)}`,
+        value: d.total,
+      };
+    })));
 }
 
 // --- data loop ------------------------------------------------------
@@ -1359,6 +1496,7 @@ async function refresh() {
     orders = o;
     openOrders = open;
     noticeFills(open, o);
+    offline = false;
     checkAlerts();
 
     renderHeader();
@@ -1366,11 +1504,15 @@ async function refresh() {
     renderOpenOrders();
     renderOrders();
 
-    if (!selected) selectStock(s[0]?.symbol);
+    if (route.symbol && !stocks[route.symbol]) { history.replaceState(null, "", "#trade"); applyRoute(); }
+    if (!selected) selectStock(route.symbol || s[0]?.symbol);
     else { renderMarketList(); renderChart(); renderDepth(); renderTicket(); }
   } catch (err) {
     console.error("refresh failed:", err);
-    $("updated-label").textContent = t("header.offline");
+    setUpdated(t("header.offline"));
+    // Said once per outage: compact screens have no "updated" line to show it.
+    if (!offline) toast(t("header.offline"), true);
+    offline = true;
   }
 }
 
@@ -1382,15 +1524,34 @@ async function loadFees() {
   }
 }
 
+// Every click on re-rendered markup, by its data-act (see act()).
+const ACTIONS = {
+  market: openMarket,
+  star: toggleFavorite,
+  interval: setChartInterval,
+  limit: (price) => limitAt(Number(price)),
+  "remove-alert": removeAlert,
+  cancel: (id) => cancelOrder(Number(id)),
+  "ask-cancel": (id) => askCancel(Number(id)),
+  "close-spot": (symbol) => askClose(symbol, "spot"),
+  "close-future": (symbol) => askClose(symbol, "future"),
+  "close-perp": (symbol) => askClose(symbol, "perp"),
+  "close-fx": (symbol) => askClose(symbol, "fx"),
+};
+
 async function init() {
   // Independent of each other, so one round trip rather than a chain of them.
   await Promise.all([initI18n(), loadFees()]);
   applyStaticText();
   renderPrefs();
-  renderTabs();
+  renderAssetClasses();
   renderFooter();
   $("search").addEventListener("input", (e) => {
     searchTerm = e.target.value;
+    renderMarketList();
+  });
+  $("asset-class").addEventListener("change", (e) => {
+    assetFilter = e.target.value;
     renderMarketList();
   });
   $("lang-select").addEventListener("change", async (e) => {
@@ -1401,8 +1562,30 @@ async function init() {
     setCurrency(e.target.value);
     rerenderAll();
   });
-  window.addEventListener("scroll", syncNav, { passive: true });
-  window.addEventListener("resize", () => fitStatValues($("trade")), { passive: true });
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-act]");
+    if (el) ACTIONS[el.dataset.act]?.(el.dataset.arg);
+  });
+  $("open-ticket").addEventListener("click", openTicket);
+  $("ticket-sheet").addEventListener("close", closeTicket);
+  for (const d of document.querySelectorAll("dialog")) {
+    d.addEventListener("close", () => { if (d.contains($("toast"))) document.body.append($("toast")); });
+  }
+  // Browsers without closedby (Safari) still close the sheet on a tap outside.
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const sheet = $("ticket-sheet");
+    const outside = (e) => e.clientY < sheet.getBoundingClientRect().top;
+    let pressed = false;
+    sheet.addEventListener("pointerdown", (e) => { pressed = outside(e); });
+    sheet.addEventListener("pointerup", (e) => { if (pressed && outside(e)) sheet.close(); });
+  }
+  // Scroll is handled in applyRoute(): the page keeps one document for every
+  // view, so the browser's own restoration lands on the wrong one.
+  history.scrollRestoration = "manual";
+  window.addEventListener("hashchange", applyRoute);
+  compact.addEventListener("change", () => { closeTicket(); renderPrefs(); });
+  window.addEventListener("resize", fitSummaries, { passive: true });
+  applyRoute();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
   poll();
 }

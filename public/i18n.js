@@ -23,7 +23,7 @@ const LOCALES = [
   { code: "id", name: "Bahasa Indonesia" },
 ];
 
-// Archivo has no glyphs for these scripts; load a matching Noto face so the UI
+// Inter has no glyphs for these scripts; load a matching Noto face so the UI
 // doesn't depend on whatever the OS happens to fall back to.
 const LOCALE_FONTS = {
   "zh-CN": "Noto+Sans+SC:wght@400;500;600;700",
@@ -247,6 +247,11 @@ const fmt = {
   time(ts) {
     return formatter("time", {}, () =>
       new Intl.DateTimeFormat(i18n.locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })).format(ts);
+  },
+  // 24-hour clock for the trade tape, whose narrow column has no room for AM/PM.
+  clock(ts) {
+    return formatter("clock", {}, () =>
+      new Intl.DateTimeFormat(i18n.locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })).format(ts);
   },
   // Candle timestamps: time only for intraday intervals, date + time once
   // the chart spans days.
