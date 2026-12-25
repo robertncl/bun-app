@@ -448,6 +448,53 @@ describe('Derivatives — futures', () => {
     expect(pos.contracts).toBe(3);
   });
 
+  // Small grain contracts: the suite shares one account, and these lose money.
+  describe('liquidation', () => {
+    const position = async (symbol) =>
+      (await (await api('/api/portfolio')).json()).positions.find((p) => p.symbol === symbol);
+    const move = (symbol, price) => { testing.setPrice(symbol, price); testing.checkLiquidation(symbol); };
+
+    for (const [direction, sign] of [['long', 1], ['short', -1]]) {
+      test(`a ${direction} is liquidated at its liquidation price, losing exactly its margin`, async () => {
+        const { portfolio: opened } = await (await postFuture({ symbol: 'ZC', direction, contracts: 2 })).json();
+        const pos = opened.positions.find((p) => p.symbol === 'ZC');
+        expect(Math.sign(pos.entry - pos.liquidationPrice)).toBe(sign);
+
+        move('ZC', pos.liquidationPrice + sign * 0.01);
+        expect(await position('ZC')).toBeDefined();
+
+        move('ZC', pos.liquidationPrice - sign * 0.01);
+        expect(await position('ZC')).toBeUndefined();
+        const after = await (await api('/api/portfolio')).json();
+        expect(after.cash).toBeCloseTo(opened.cash, 2);
+        expect(after.realizedPL).toBeCloseTo(opened.realizedPL - pos.margin, 2);
+        const [latest] = await (await api('/api/orders')).json();
+        expect(latest).toMatchObject({ kind: 'future', symbol: 'ZC', action: 'liquidation', direction, contracts: 2, realizedPL: -pos.margin });
+        testing.setPrice('ZC', 4.42);
+      });
+    }
+
+    test('a price gap far past the liquidation price costs no more than the margin', async () => {
+      const { portfolio: opened } = await (await postFuture({ symbol: 'ZW', direction: 'long', contracts: 1 })).json();
+      move('ZW', 3);
+      const after = await (await api('/api/portfolio')).json();
+      expect(after.positions.find((p) => p.symbol === 'ZW')).toBeUndefined();
+      expect(after.cash).toBeCloseTo(opened.cash, 2);
+      testing.setPrice('ZW', 5.92);
+    });
+
+    test('a losing position short of liquidation can always be closed', async () => {
+      const { portfolio: opened } = await (await postFuture({ symbol: 'ZW', direction: 'long', contracts: 1 })).json();
+      const pos = opened.positions.find((p) => p.symbol === 'ZW');
+      move('ZW', pos.liquidationPrice + 0.01);
+      const res = await closeFuture({ symbol: 'ZW' });
+      expect(res.status).toBe(200);
+      // What's left of the margin (just above maintenance) comes back.
+      expect((await res.json()).portfolio.cash).toBeGreaterThan(opened.cash);
+      testing.setPrice('ZW', 5.92);
+    });
+  });
+
   test('portfolio exposes derivative summary fields', async () => {
     const data = await (await api('/api/portfolio')).json();
     expect(Array.isArray(data.positions)).toBe(true);
@@ -525,6 +572,16 @@ describe('Security', () => {
     expect(isAllowedHost('anything.example', new Set(['*']))).toBe(true);
   });
 
+  test('listens on loopback only unless told otherwise', () => {
+    expect(server.hostname).toBe('127.0.0.1');
+    const open = startServer(0, '0.0.0.0');
+    try {
+      expect(open.hostname).toBe('0.0.0.0');
+    } finally {
+      open.stop(true);
+    }
+  });
+
   test('malformed percent-encoding returns 400 without leaking source', async () => {
     const res = await api('/api/stocks/%E0%A4%A');
     expect(res.status).toBe(400);
@@ -537,6 +594,33 @@ describe('Security', () => {
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
       expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     }
+  });
+
+  test('responses are closed to cross-origin embedding and unused browser features', async () => {
+    for (const path of ['/', '/api/portfolio']) {
+      const res = await api(path);
+      expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+      expect(res.headers.get('permissions-policy')).toContain('camera=()');
+    }
+  });
+
+  test('API responses are never cached, whatever their encoding or status', async () => {
+    for (const path of ['/api/portfolio', '/api/stocks', '/api/nope']) {
+      for (const encoding of ['gzip', 'identity']) {
+        const res = await api(path, { headers: { 'Accept-Encoding': encoding } });
+        expect(res.headers.get('cache-control')).toBe('no-store');
+      }
+    }
+    expect((await api('/app.js')).headers.get('cache-control')).toBe('no-cache');
+  });
+
+  test('static files answer only GET and HEAD', async () => {
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      const res = await api('/', { method });
+      expect(res.status).toBe(405);
+      expect(res.headers.get('allow')).toBe('GET, HEAD');
+    }
+    expect((await api('/', { method: 'HEAD' })).status).toBe(200);
   });
 
   test('oversized request bodies are refused', async () => {

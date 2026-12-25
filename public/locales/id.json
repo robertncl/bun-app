@@ -145,7 +145,7 @@
   "positions.spotEmpty": "Belum ada kepemilikan spot. Lakukan transaksi pertama Anda di halaman Trading.",
   "positions.futuresTitle": "Posisi berjangka",
   "positions.futuresEmpty": "Tidak ada posisi berjangka terbuka.",
-  "positions.futuresNote": "Kontrak berjangka diselesaikan tunai. Leverage = 1 ÷ tingkat margin; hanya margin yang keluar dari kas Anda.",
+  "positions.futuresNote": "Kontrak berjangka diselesaikan tunai. Leverage = 1 ÷ tingkat margin; hanya margin yang keluar dari kas Anda. Posisi yang harga mark-nya mencapai harga likuidasi ditutup dan kehilangan marginnya.",
   "positions.colContract": "Kontrak",
 
   "orders.title": "Riwayat order",

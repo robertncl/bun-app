@@ -119,26 +119,67 @@ const qtyCol = (s, n) => fmt.qty(n, stepDecimals(s), { fixed: true });
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const $ = (id) => document.getElementById(id);
 
-// Sets innerHTML only when the markup differs from what this function last put
-// there, and says whether it did. Most of the page is re-rendered on every
-// poll but changes less often, and replacing identical nodes costs a parse and
-// layout. When nodes are replaced, keyboard focus moves to the new copy of the
-// element that had it. An element rendered this way must not have its
-// innerHTML set elsewhere.
+// Renders markup into an element by changing only what differs from the nodes
+// already there. The live sections re-render on every poll; replacing their
+// nodes each time would drop keyboard focus, lose a click whose press and
+// release straddle a poll, and redo layout for rows that didn't change.
+// Nodes outlive a render, so clicks are delegated (see ACTIONS), and
+// an element rendered this way must not have its innerHTML set elsewhere.
+// Says whether anything changed.
 const lastHTML = new WeakMap();
 function setHTML(el, html) {
   if (lastHTML.get(el) === html) return false;
-  const a = document.activeElement;
-  let again = "";
-  if (a && a !== el && el.contains(a)) {
-    if (a.id) again = "#" + CSS.escape(a.id);
-    else if (a.dataset.act) again = `${a.localName}[data-act="${CSS.escape(a.dataset.act)}"][data-arg="${CSS.escape(a.dataset.arg)}"]`;
-    else if (a.hasAttribute("href")) again = `a[href="${CSS.escape(a.getAttribute("href"))}"]`;
-  }
   lastHTML.set(el, html);
-  el.innerHTML = html;
-  if (again) el.querySelector(again)?.focus({ preventScroll: true });
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  syncChildren(el, next.content);
   return true;
+}
+
+// Children are matched by position, except those with a data-key (table rows),
+// which are matched by it: a row's node, and the focused or half-clicked
+// button in it, must never turn into another instrument's when the order
+// changes.
+const keyOf = (node) => node?.dataset?.key;
+
+function syncChildren(el, next) {
+  const wanted = new Map([...next.children].filter(keyOf).map((n) => [keyOf(n), n]));
+  const existing = new Map();
+  for (const node of [...el.children]) {
+    const key = keyOf(node);
+    if (key && !wanted.has(key)) node.remove();
+    else if (key) existing.set(key, node);
+  }
+  let cur = el.firstChild;
+  for (const want of [...next.childNodes]) {
+    const key = keyOf(want);
+    if (key !== keyOf(cur)) {
+      const match = existing.get(key);
+      if (!match) { el.insertBefore(want, cur); continue; }
+      el.insertBefore(match, cur);
+      cur = match;
+    }
+    if (!cur) { el.appendChild(want); continue; }
+    const after = cur.nextSibling;
+    if (cur.nodeName !== want.nodeName) el.replaceChild(want, cur);
+    else if (cur.nodeType === Node.ELEMENT_NODE) { syncAttributes(cur, want); syncChildren(cur, want); }
+    else if (cur.data !== want.data) cur.data = want.data;
+    cur = after;
+  }
+  while (cur) {
+    const after = cur.nextSibling;
+    cur.remove();
+    cur = after;
+  }
+}
+
+function syncAttributes(cur, want) {
+  for (const { name, value } of want.attributes) {
+    if (cur.getAttribute(name) !== value) cur.setAttribute(name, value);
+  }
+  for (const { name } of [...cur.attributes]) {
+    if (!want.hasAttribute(name)) cur.removeAttribute(name);
+  }
 }
 
 // Attributes for a control handled by ACTIONS.
@@ -333,18 +374,24 @@ function setTitle() {
   document.title = route.view === "trade" ? t("meta.title") : `${t("nav." + route.view)} · BunTrade`;
 }
 
-function applyRoute() {
-  const screen = (r) => r.view + (compact.matches && r.symbol ? "/" + r.symbol : "");
-  const from = screen(route);
-  const fromScroll = window.scrollY;
+// Shows the view the address names. Needs neither data nor messages, so it
+// also runs before either arrives, sparing a deep link a flash of Trade.
+function showView() {
   route = parseRoute();
-  const to = screen(route);
-  closeTicket();
   document.body.dataset.view = route.view;
   document.body.toggleAttribute("data-detail", !!route.symbol);
   for (const v of VIEWS) $("view-" + v).hidden = v !== route.view;
   document.querySelectorAll("[data-nav]").forEach((a) =>
     a.dataset.nav === route.view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+}
+
+function applyRoute() {
+  const screen = (r) => r.view + (compact.matches && r.symbol ? "/" + r.symbol : "");
+  const from = screen(route);
+  const fromScroll = window.scrollY;
+  closeTicket();
+  showView();
+  const to = screen(route);
   setTitle();
   if (route.symbol && stocks[route.symbol]) selectStock(route.symbol);
   if (from === to) return;
@@ -482,7 +529,7 @@ function rowHTML(s) {
   const fav = favorites.has(s.symbol);
   const bell = alerts.some((a) => a.symbol === s.symbol)
     ? `${ICON_BELL}<span class="acme-visually-hidden">${th("alerts.set")}</span>` : "";
-  return `<tr ${act("market", s.symbol)} aria-selected="${sel}">
+  return `<tr data-key="${esc(s.symbol)}" ${act("market", s.symbol)} aria-selected="${sel}">
     <td class="bt-col-star"><button type="button" class="bt-star" ${act("star", s.symbol)} aria-pressed="${fav}"
       aria-label="${th(fav ? "markets.unstar" : "markets.star", { symbol: s.symbol })}">${ICON_STAR}</button></td>
     <td>
@@ -633,7 +680,7 @@ function renderChart() {
     <figure class="bt-figure" dir="ltr"${chart ? ` style="--bt-axis:${chart.axis}"` : ""}>
       <div class="bt-plot">${chart ? chart.html : `<div class="bt-plot__empty">${th("chart.loading")}</div>`}</div>
       ${chart ? `<figcaption class="num"><span>${esc(fmt.dateTime(list[0].t, withDate))}</span><span class="bt-figure__note">${th("chart.candlesCaption", {
-        count: list.length, interval: t("chart.tf." + interval) })}</span><span>${esc(fmt.dateTime(list[list.length - 1].t, withDate))}</span></figcaption>` : ""}
+        count: list.length, interval: t("chart.tf." + interval) })}</span><span>${esc(fmt.dateTime(list[list.length - 1].t, withDate))}</span></figcaption>` : "<figcaption>&nbsp;</figcaption>"}
     </figure>
     <dl class="bt-stats">
       ${stats.map(([k, v]) => `<div><dt>${th(k)}</dt><dd>${v}</dd></div>`).join("")}
@@ -689,14 +736,14 @@ function renderDepth() {
   // On spot books a price is a button: it pre-fills a limit order there.
   const px = (l) => !spot ? quote(s, l.price)
     : `<button type="button" class="bt-book__px" ${act("limit", l.price)} aria-label="${th("depth.useLimit", { price: quote(s, l.price) })}">${quote(s, l.price)}</button>`;
-  // Prices in the millions (rupiah, won) need the smaller size to fit.
-  const long = quote(s, s.price).length > 10 ? " bt-tight--long" : "";
+  // Prices or totals in the millions (rupiah, XRP) need the smaller size to fit.
+  const long = quote(s, s.price).length > 10 || qtyCol(s, maxTotal).length > 8 ? " bt-tight--long" : "";
   const half = (caption, head, levels) => `<table class="acme-table bt-tight bt-book${long}">
     <caption class="acme-visually-hidden">${th(caption)}</caption>
     <thead><tr>
-      <th scope="col" style="width:40%">${th(head)} (${esc(pxUnit(s))})</th>
+      <th scope="col" style="width:38%">${th(head)} (${esc(pxUnit(s))})</th>
       <th scope="col" class="acme-table__num">${th("orders.colQty")}</th>
-      <th scope="col" class="acme-table__num">${th("orders.colTotal")}</th>
+      <th scope="col" class="acme-table__num" style="width:36%">${th("orders.colTotal")}</th>
     </tr></thead>
     <tbody>${levels.map((l) => `<tr style="--depth:${((l.total / maxTotal) * 100).toFixed(1)}%">
       <td class="num">${px(l)}</td>
@@ -735,7 +782,9 @@ function limitAt(price) {
   triggerFor = [s.symbol, side, "limit"].join("|");
   renderTicket();
   openTicket();
-  $("trigger")?.focus();
+  // The ticket is rebuilt only if its shape changed, so set the field too.
+  $("trigger").value = price;
+  $("trigger").focus();
 }
 
 // --- ticket ----------------------------------------------------------
@@ -940,10 +989,14 @@ function updateTicket() {
     const notional = qty * s.notional;
     const margin = qty * s.marginPerContract;
     const feeAmt = notional * FEES.futures.taker;
+    // Isolated margin: liquidated when margin + P&L falls to maintenance.
+    const mmr = s.maintenanceMarginRate;
+    const liq = side === "long" ? (s.price * (1 - s.marginRate)) / (1 - mmr) : (s.price * (1 + s.marginRate)) / (1 + mmr);
     row("ticket.notional", fmt.money(notional));
     row("ticket.marginLocked", fmt.money(margin));
     feeRow(feeAmt, "taker", FEES.futures.taker);
     row("ticket.leverage", lev(s.leverage));
+    row("perp.liqPrice", quote(s, liq, { withSymbol: true }));
     if (isPoints(s)) row("ticket.perPoint", fmt.money(qty * s.multiplier));
     else row("ticket.perMove", fmt.money(qty * s.multiplier), { move: fmt.usd(1) });
     need = margin + feeAmt;
@@ -1038,6 +1091,7 @@ function renderHolding() {
     rows = item("positions.colSide", th("stat.holdFuture", { direction: sideLabel(held.direction), count: held.contracts })) +
       item("holding.margin", fmt.money(held.margin)) +
       item("positions.colEntry", quote(s, held.entry)) +
+      item("perp.colLiq", quote(s, held.liquidationPrice)) +
       item("positions.colOpenPL", pl(held.unrealizedPL, held.unrealizedPLPct), plClass(held.unrealizedPL));
   } else if (held) {
     rows = item("ticket.quantity", qtyText(s, held.shares)) +
@@ -1173,7 +1227,7 @@ function renderOpenOrders() {
     [["open.colPlaced", 12], ["orders.colOrder", 23], ["orders.colQty", 12, 1], ["open.colPrice", 14, 1], ["open.colHeld", 16, 1], ["open.colType", 13], [null, 10, 1]],
     openOrders.map((o) => {
       const inst = stocks[o.symbol] || { kind: "spot" };
-      return `<tr>
+      return `<tr data-key="${esc(o.id)}">
         <td class="bt-muted">${fmt.time(o.createdAt)}</td>
         ${orderCell(sideLabel(o.side), o.symbol, esc(inst.name || ""))}
         <td class="acme-table__num">${qtyText(inst, o.quantity)}</td>
@@ -1186,7 +1240,7 @@ function renderOpenOrders() {
     })) + listHTML("open.title", openOrders.map((o) => {
       const inst = stocks[o.symbol] || { kind: "spot" };
       return {
-        action: act("ask-cancel", o.id),
+        key: o.id, action: act("ask-cancel", o.id),
         title: `${esc(`${sideLabel(o.side)} ${qtyText(inst, o.quantity)}`)} <span class="mono">${esc(o.symbol)}</span>`,
         meta: esc(`${t(TYPE_LABEL[o.type])} · ${quote(inst, o.limitPrice ?? o.stopPrice, { withSymbol: true })}`),
         value: esc(heldText(o, inst)), sub: th("open.colHeld"),
@@ -1195,13 +1249,13 @@ function renderOpenOrders() {
 }
 
 // Toast resting orders that filled (or were rejected) since the last poll,
-// and any perp position the engine liquidated.
+// and any position the engine liquidated.
 function noticeFills(open, history) {
   if (lastOrderId !== null) {
     for (const o of history) {
       if (o.id <= lastOrderId) continue;
       if (o.action === "liquidation") {
-        toast(t("toast.liquidated", { symbol: o.symbol, count: o.quantity, amount: fmt.money(-o.realizedPL) }), true);
+        toast(t("toast.liquidated", { symbol: o.symbol, count: o.contracts ?? o.quantity, amount: fmt.money(-o.realizedPL) }), true);
       } else if (o.action === "stopout") {
         toast(t("toast.stoppedOut", { symbol: o.symbol, count: fmt.int(o.quantity), amount: fmt.money(o.realizedPL, { signed: true }) }), true);
       }
@@ -1284,11 +1338,11 @@ function tableHTML(caption, head, rows) {
   </table></div>`;
 }
 
-// rows: { href or action, title, meta, value, sub, cls }, already escaped.
+// rows: { key, href or action, title, meta, value, sub, cls }, already escaped.
 function listHTML(label, rows) {
   return `<div class="bt-list"><ul class="acme-list" aria-label="${th(label)}">${rows.map((r) => {
     const tag = r.href ? "a" : r.action ? "button" : "div";
-    return `<li><${tag} class="acme-list__row"${r.href ? ` href="${esc(r.href)}"` : r.action ? ` type="button" ${r.action}` : ""}>
+    return `<li${r.key === undefined ? "" : ` data-key="${esc(r.key)}"`}><${tag} class="acme-list__row"${r.href ? ` href="${esc(r.href)}"` : r.action ? ` type="button" ${r.action}` : ""}>
       <span class="acme-list__body"><span class="acme-list__title">${r.title}</span><span class="acme-list__meta">${r.meta}</span></span>
       <span class="acme-list__value${r.cls || ""}">${r.value}${r.sub ? `<span class="bt-sub">${r.sub}</span>` : ""}</span>
     </${tag}></li>`;
@@ -1310,9 +1364,9 @@ const levText = (n) => `${t("stat.leverage")} ${lev(n)}`;
 function renderPositions({ meta, body, title, empty, items, head, cells, row }) {
   $(meta).textContent = items.length ? t("positions.meta", { count: items.length }) : "";
   setHTML($(body), !items.length ? emptyHTML(empty)
-    : tableHTML(title, head, items.map((p) => `<tr>${instrumentCell(p.symbol, p.name)}${cells(p)}</tr>`)) +
+    : tableHTML(title, head, items.map((p) => `<tr data-key="${esc(p.symbol)}">${instrumentCell(p.symbol, p.name)}${cells(p)}</tr>`)) +
       listHTML(title, items.map((p) => ({
-        href: marketHref(p.symbol), title: `<span class="mono">${esc(p.symbol)}</span>`,
+        key: p.symbol, href: marketHref(p.symbol), title: `<span class="mono">${esc(p.symbol)}</span>`,
         value: fmt.money(p.unrealizedPL, { signed: true }), cls: plClass(p.unrealizedPL), ...row(p),
       }))));
 }
@@ -1340,16 +1394,20 @@ function renderPortfolio() {
   renderPositions({
     meta: "fut-meta", body: "futures-body", title: "positions.futuresTitle", empty: "positions.futuresEmpty",
     items: portfolio.positions || [],
-    head: positionHead("positions.colContract", "positions.colSide", "positions.colEntry", "positions.colMark", "stat.expiresIn", "holding.margin", "positions.colOpenPL"),
+    head: positionHead("positions.colContract", "positions.colSide", "positions.colEntry", "positions.colMark", "perp.colLiq", "holding.margin", "positions.colOpenPL"),
     cells: (p) => {
       const inst = stocks[p.symbol] || { kind: "future" };
-      return sideCell(`${sideLabel(p.direction)} ${fmt.int(p.contracts)}`, p.leverage ? levText(p.leverage) : "") +
+      return sideCell(`${sideLabel(p.direction)} ${fmt.int(p.contracts)}`, [p.leverage && levText(p.leverage),
+          inst.daysToExpiry !== undefined && t("stat.days", { count: inst.daysToExpiry })].filter(Boolean).join(" · ")) +
         numCell(quote(inst, p.entry)) + numCell(quote(inst, p.mark)) +
-        numCell(inst.daysToExpiry === undefined ? "—" : th("stat.days", { count: inst.daysToExpiry })) +
+        numCell(quote(inst, p.liquidationPrice)) +
         numCell(fmt.money(p.margin), `${th("stat.notional")} ${fmt.money(p.notional)}`) +
         plCell(p, fmt.pct(p.unrealizedPLPct)) + closeCell(p, "future");
     },
-    row: (p) => ({ meta: esc(`${sideLabel(p.direction)} ${fmt.int(p.contracts)}${p.leverage ? ` · ${lev(p.leverage)}` : ""} · ${fmt.money(p.margin)}`), sub: fmt.pct(p.unrealizedPLPct) }),
+    row: (p) => {
+      const inst = stocks[p.symbol] || { kind: "future" };
+      return { meta: esc(`${sideLabel(p.direction)} ${fmt.int(p.contracts)}${p.leverage ? ` · ${lev(p.leverage)}` : ""} · ${t("perp.colLiq")} ${quote(inst, p.liquidationPrice)}`), sub: fmt.pct(p.unrealizedPLPct) };
+    },
   });
 
   renderPositions({
@@ -1400,8 +1458,8 @@ function describeOrder(o) {
       + " · " + lev(o.leverage);
     total = o.action === "open" ? th("positions.margin", { amount: fmt.money(o.margin) }) : realized;
   } else if (o.kind === "future") {
-    label = sideLabel(o.action === "close" ? "close" : o.direction);
-    total = o.action === "close" ? realized : th("positions.margin", { amount: fmt.money(o.margin) });
+    label = o.action === "liquidation" ? t("perp.liquidated") : sideLabel(o.action === "close" ? "close" : o.direction);
+    total = o.action !== "open" ? realized : th("positions.margin", { amount: fmt.money(o.margin) });
   } else {
     label = sideLabel(o.side) + (o.type && o.type !== "market" ? " · " + t(TYPE_LABEL[o.type]) : "");
     total = o.status === "filled" ? fmt.money(o.total) : "—";
@@ -1630,4 +1688,5 @@ async function poll() {
   }
 }
 
+showView();
 document.addEventListener("DOMContentLoaded", init);

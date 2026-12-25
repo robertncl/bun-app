@@ -145,7 +145,7 @@
   "positions.spotEmpty": "Aucun avoir au comptant. Passez votre premier ordre sur la page Trader.",
   "positions.futuresTitle": "Positions sur contrats à terme",
   "positions.futuresEmpty": "Aucune position ouverte sur contrats à terme.",
-  "positions.futuresNote": "Les contrats à terme sont réglés en espèces. Levier = 1 ÷ taux de marge ; seule la marge est prélevée sur vos liquidités.",
+  "positions.futuresNote": "Les contrats à terme sont réglés en espèces. Levier = 1 ÷ taux de marge ; seule la marge est prélevée sur vos liquidités. Une position dont le prix de marque atteint son prix de liquidation est clôturée et perd sa marge.",
   "positions.colContract": "Contrat",
 
   "orders.title": "Historique des ordres",

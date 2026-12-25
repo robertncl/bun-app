@@ -41,7 +41,8 @@ h1, h2, p { margin: 0; }
 a.bt-brand:hover { color: var(--acme-color-text); }
 .bt-back { display: none; }
 [dir="rtl"] .bt-back svg { transform: scaleX(-1); }
-.bt-pref { min-height: var(--acme-control-sm); max-width: 10rem; padding-inline: var(--acme-space-2); }
+/* Fixed width, so filling in the options doesn't move the header. */
+.bt-pref { min-height: var(--acme-control-sm); width: 10rem; padding-inline: var(--acme-space-2); }
 
 /* ---------- Page ---------- */
 .bt-main {
@@ -264,6 +265,23 @@ a.bt-brand:hover { color: var(--acme-color-text); }
 
 .bt-tradebar { display: none; }
 
+/* ---------- Space held until the first quotes arrive ---------- */
+/* The page paints before its data. Without these every section starts near the
+   top and jumps down when the ones above it fill. Heights are those of the
+   filled sections; the rules stop applying once there is content. */
+#market-count:empty::before { content: "\200b"; }
+#summary-trade:empty { min-height: 5.375rem; }
+#summary-portfolio:empty { min-height: 10.25rem; }
+#chart-card:empty { min-height: 35.25rem; }
+#book-body:not(:has(table)) { min-height: 39.75rem; }
+#tape-body:not(:has(table)) { min-height: 34.25rem; }
+#trade-card:empty { min-height: 40.25rem; }
+#holding-card:empty { min-height: 9.5rem; }
+#alerts-card:empty { min-height: 16.75rem; }
+.bt-market-scroll:has(#market-list:empty) { min-height: 100vh; }
+.bt-section > div:empty { min-height: 3.875rem; }
+@media (max-width: 859.98px) { #summary-trade:empty { min-height: 9.875rem; } }
+
 /* ---------- Medium: chart, then the ticket column in pairs, then markets ---------- */
 @media (min-width: 640px) and (max-width: 1023.98px) {
   .bt-col--side { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; align-items: start; }
@@ -284,6 +302,7 @@ a.bt-brand:hover { color: var(--acme-color-text); }
      inside it, so it never sets the page's length itself. */
   .bt-markets { order: 0; position: relative; align-self: stretch; min-height: 40rem; }
   .bt-markets__inner { position: absolute; inset: 0; max-height: none; }
+  .bt-market-scroll:has(#market-list:empty) { min-height: 0; }
 }
 
 /* ---------- Compact ---------- */
@@ -335,6 +354,9 @@ a.bt-brand:hover { color: var(--acme-color-text); }
     border-block-start: 1px solid var(--acme-color-border);
   }
   .bt-plot { height: 12.5rem; }
+  #chart-card:empty { min-height: 29.625rem; }
+  #summary-portfolio:empty { min-height: 18.75rem; }
+  body[data-view="trade"] #summary-trade:empty { min-height: 5rem; }
   .bt-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   /* Tables become lists */

@@ -145,7 +145,7 @@
   "positions.spotEmpty": "Aún no tienes posiciones al contado. Haz tu primera operación en la página Operar.",
   "positions.futuresTitle": "Posiciones en futuros",
   "positions.futuresEmpty": "No hay posiciones abiertas en futuros.",
-  "positions.futuresNote": "Los futuros se liquidan en efectivo. Apalancamiento = 1 ÷ tasa de margen; solo el margen sale de tu efectivo.",
+  "positions.futuresNote": "Los futuros se liquidan en efectivo. Apalancamiento = 1 ÷ tasa de margen; solo el margen sale de tu efectivo. Una posición cuyo precio de marca alcanza su precio de liquidación se cierra y pierde su margen.",
   "positions.colContract": "Contrato",
 
   "orders.title": "Historial de órdenes",
